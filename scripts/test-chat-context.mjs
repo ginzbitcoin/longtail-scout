@@ -76,14 +76,22 @@ try {
     "en",
     TEST_CHAT_ID,
   );
+  const gainersParts = Array.isArray(gainersReply)
+    ? gainersReply
+    : [gainersReply];
+  const gainersJoined = gainersParts.join("\n");
+  const gainersHasList = gainersParts[0].startsWith(
+    "Top rising Solana pools, last 24 hours:",
+  );
+  const gainersEmpty = gainersJoined.includes(
+    "No rising Solana pool passed the sanity check",
+  );
   check(
     "live route: rising-pools request runs gainers",
-    typeof gainersReply === "string" &&
-      (gainersReply.startsWith("Top rising Solana pools, last 24 hours:") ||
-        gainersReply.includes(
-          "No rising Solana pool passed the sanity check",
-        )),
-    String(gainersReply).slice(0, 80),
+    (gainersHasList || gainersEmpty) &&
+      (!gainersHasList || gainersJoined.includes("Mint authority")) &&
+      !gainersJoined.includes("Powered by CoinGecko"),
+    String(gainersParts[0]).slice(0, 80),
   );
 } finally {
   clearLastToken(TEST_CHAT_ID);

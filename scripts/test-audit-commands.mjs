@@ -18,8 +18,8 @@ import {
   helpForCommand,
 } from "../src/commands.js";
 import { buildCheckMemo } from "../src/memo.js";
+import { withSingleFooter } from "../src/bot.js";
 import { t, getLanguage, setLanguage } from "../src/i18n.js";
-import { COINGECKO_FOOTER } from "../src/telegram.js";
 
 const TEST_CHAT_ID = 999999999;
 const LOGS = join(dirname(fileURLToPath(import.meta.url)), "..", "logs");
@@ -43,7 +43,9 @@ function removeTestChat() {
 }
 
 // The VIDA memo markers (English): a full due-diligence memo must
-// carry all of them. A short card fallback carries none of them.
+// carry all of them. A short card fallback carries none of them. The
+// footer is not a marker: builders carry no footer, the send layer
+// (withSingleFooter in bot.js) adds exactly one per complete reply.
 const MEMO_MARKERS = [
   "Contract:",
   "Price:",
@@ -54,7 +56,6 @@ const MEMO_MARKERS = [
   "Freeze authority",
   "Honeypot",
   "GT score:",
-  "Powered by CoinGecko",
 ];
 const VERDICT_MARKS = ["📊", "🛡️", "🎯"];
 
@@ -135,8 +136,14 @@ async function runOne(cmd) {
     template = "CHECK";
     notes.push("undefined/NaN in output");
   }
-  if (!joined.includes("Powered by CoinGecko")) {
-    notes.push("no CoinGecko footer");
+  // The final reply carries exactly one footer, added by the send
+  // layer (withSingleFooter); the raw reply carries none.
+  const finalJoined = withSingleFooter(reply);
+  const finalText = (
+    Array.isArray(finalJoined) ? finalJoined : [finalJoined]
+  ).join("\n");
+  if ((finalText.match(/Powered by CoinGecko/g) ?? []).length !== 1) {
+    notes.push("final reply footer count is not 1");
   }
   // A single-string reply over the Telegram limit can never be sent:
   // the send fails with a 400. (Array replies are packed parts, each
@@ -156,7 +163,7 @@ async function main() {
   );
   for (const cmd of COMMANDS) {
     if (cmd.name === "start") {
-      const reply = `${t("start.text", "en")}\n${COINGECKO_FOOTER}`;
+      const reply = withSingleFooter(t("start.text", "en"));
       record(
         "start",
         reply.includes("Long Tail Scout") ? "OK" : "FAIL",
