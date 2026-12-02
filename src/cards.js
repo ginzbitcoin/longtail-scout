@@ -4,6 +4,7 @@
 // a missing market cap renders as "no data", and the FDV is used only
 // when the market cap is missing, labeled as FDV.
 import { fmtPct, fmtPrice, fmtUsd } from "./format.js";
+import { escapeHtml } from "./telegram.js";
 
 export function coinCard(item) {
   const hasMc = item.marketCapUsd !== null && item.marketCapUsd !== undefined;
@@ -14,7 +15,7 @@ export function coinCard(item) {
       ? "FDV"
       : "M. Cap";
   const lines = [
-    `🔍 ${item.name}: ${item.tokenAddress}`,
+    `🔍 ${escapeHtml(item.name)}: <code>${escapeHtml(item.tokenAddress)}</code>`,
     `💰 Price: ${fmtPrice(item.priceUsd)}`,
     `📈 24h: ${fmtPct(item.priceChange24hPct)}`,
     `💎 ${mcLabel}: ${fmtUsd(mcValue)}`,

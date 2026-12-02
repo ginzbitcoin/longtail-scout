@@ -22,7 +22,7 @@ import {
   top10Share,
 } from "./coingecko.js";
 import { writeVerdict } from "./upstage.js";
-import { sendMessage } from "./telegram.js";
+import { sendMessage, escapeHtml } from "./telegram.js";
 import { round1, roundSig3, roundUsd } from "./format.js";
 import { coinCard } from "./cards.js";
 
@@ -181,8 +181,10 @@ async function main() {
     // One card per coin: contract, price, 24h change, market cap (or
     // FDV when the market cap is missing), liquidity, pool link, then
     // the verdict. A blank line separates one coin from the next.
+    // The verdict is model text: escape it, or one stray "<" breaks
+    // the whole send under parse_mode HTML.
     const block = coinCard(item);
-    if (verdict) block.push(verdict);
+    if (verdict) block.push(escapeHtml(verdict));
     blocks.push(block);
   }
   const lines = ["Solana new-pool scout, daily brief", ""];
@@ -214,7 +216,8 @@ async function main() {
   );
 
   if (config.dryRun || !config.telegramBotToken || !config.telegramChatId) {
-    console.log(brief);
+    // Console only: strip the <code> tags Telegram would render.
+    console.log(brief.replaceAll(/<\/?code>/g, ""));
     return;
   }
   await sendMessage({

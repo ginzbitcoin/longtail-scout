@@ -14,6 +14,7 @@ import { megafilterPools, searchPools } from "./coingecko.js";
 import { buildCheckMemo } from "./memo.js";
 import { chatReply } from "./upstage.js";
 import { coinCard, joinCards } from "./cards.js";
+import { escapeHtml } from "./telegram.js";
 
 const ADDRESS_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const GAINERS_RE =
@@ -96,11 +97,11 @@ async function searchTokenAnswer(query) {
   const payload = await searchPools(query);
   const pools = payload?.data ?? [];
   if (pools.length === 0) {
-    return `I could not find a Solana pool for "${query}". Check the spelling, or paste the token address.`;
+    return `I could not find a Solana pool for "${escapeHtml(query)}". Check the spelling, or paste the token address.`;
   }
   const address = baseTokenAddress(pools[0]);
   if (!address) {
-    return `I found a pool for "${query}" but could not read its token address. Paste the token address instead.`;
+    return `I found a pool for "${escapeHtml(query)}" but could not read its token address. Paste the token address instead.`;
   }
   return buildCheckMemo(address);
 }
@@ -124,5 +125,7 @@ export async function handleChatText(text) {
   if (address) return buildCheckMemo(address);
   if (GAINERS_RE.test(trimmed)) return topGainersAnswer();
   if (NAME_RE.test(trimmed)) return searchTokenAnswer(trimmed);
-  return chatReply({ system: CHAT_SYSTEM, user: trimmed });
+  // Model text is plain prose: escape it, or one stray "<" breaks the
+  // whole send under parse_mode HTML.
+  return escapeHtml(await chatReply({ system: CHAT_SYSTEM, user: trimmed }));
 }

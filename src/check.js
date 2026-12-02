@@ -11,4 +11,9 @@ if (!address) {
   process.exit(1);
 }
 
-console.log(await buildCheckMemo(address));
+console.log(
+  (await buildCheckMemo(address))
+    .replaceAll(/<\/?code>/g, "")
+    .replaceAll(/<a\b[^>]*>/g, "")
+    .replaceAll(/<\/a>/g, ""),
+);

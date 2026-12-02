@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { config } from "./config.js";
-import { sendMessage } from "./telegram.js";
+import { sendMessage, escapeHtml } from "./telegram.js";
 import { buildCheckMemo } from "./memo.js";
 import { handleChatText } from "./chat.js";
 
@@ -100,7 +100,7 @@ export async function handleUpdate(update) {
       await sendMessage({
         botToken,
         chatId,
-        text: `Sorry, I could not answer that: ${String(error.message).slice(0, 200)}`,
+        text: `Sorry, I could not answer that: ${escapeHtml(String(error.message).slice(0, 200))}`,
       });
     }
     return;
@@ -126,7 +126,7 @@ export async function handleUpdate(update) {
     await sendMessage({
       botToken,
       chatId,
-      text: `"${address}" does not look like a Solana token address. Send /check followed by the token address (32-44 base58 characters).`,
+      text: `"${escapeHtml(address)}" does not look like a Solana token address. Send /check followed by the token address (32-44 base58 characters).`,
     });
     return;
   }
@@ -138,7 +138,7 @@ export async function handleUpdate(update) {
     await sendMessage({
       botToken,
       chatId,
-      text: `Could not check ${address}: ${String(error.message).slice(0, 200)}`,
+      text: `Could not check ${address}: ${escapeHtml(String(error.message).slice(0, 200))}`,
     });
   }
 }
