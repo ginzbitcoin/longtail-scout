@@ -1,1 +1,24 @@
-{"dependencies":{},"description":"New-pool scout agent for Solana: screens new pools via the CoinGecko onchain API, drops obvious risks, and posts a short daily brief to Telegram. Built for the Long Tail hackathon (CoinGecko API x Superteam, AI Agents track).","engines":{"node":">=18"},"name":"longtail-scout","private":true,"scripts":{"bot":"node src/bot.js","bot:once":"node src/bot.js --once","check":"node src/check.js","scout":"node src/scout.js","scout:dry":"node src/scout.js --dry-run","test:connector":"node scripts/test-connector.mjs","test:handler":"node scripts/test-handler.mjs","test:chat":"node scripts/test-chat.mjs"},"type":"module","version":"0.1.0"}
+{
+  "dependencies": {},
+  "description": "New-pool scout agent for Solana: screens new pools via the CoinGecko onchain API, drops obvious risks, and posts a short daily brief to Telegram. Built for the Long Tail hackathon (CoinGecko API x Superteam, AI Agents track).",
+  "engines": {
+    "node": ">=18"
+  },
+  "name": "longtail-scout",
+  "private": true,
+  "scripts": {
+    "bot": "node src/bot.js",
+    "bot:once": "node src/bot.js --once",
+    "check": "node src/check.js",
+    "scout": "node src/scout.js",
+    "scout:dry": "node src/scout.js --dry-run",
+    "test:connector": "node scripts/test-connector.mjs",
+    "test:handler": "node scripts/test-handler.mjs",
+    "test:chat": "node scripts/test-chat.mjs",
+    "test:commands": "node scripts/test-commands.mjs",
+    "test:commands-live": "node scripts/test-commands-live.mjs",
+    "register:commands": "node scripts/register-commands.mjs"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}
