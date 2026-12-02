@@ -25,6 +25,29 @@ import { writeVerdict } from "./upstage.js";
 import { sendMessage, escapeHtml } from "./telegram.js";
 import { round1, roundSig3, roundUsd } from "./format.js";
 import { coinCard } from "./cards.js";
+import { getLanguage, t } from "./i18n.js";
+
+// Diagnostic drop reasons, rendered in the brief's language. Reasons
+// that carry a dynamic error suffix ("... unreadable: <error>") have no
+// translation and fall back to the English string.
+const REASON_ID = {
+  "no base token address": "tidak ada alamat base token",
+  "live mint authority": "otoritas mint aktif",
+  "live freeze authority": "otoritas freeze aktif",
+  "honeypot flag": "flag honeypot",
+  "thin liquidity": "likuiditas tipis",
+  "concentrated holders": "pemegang terkonsentrasi",
+  "no trades": "tidak ada trade",
+  "mint authority unverified": "otoritas mint belum terverifikasi",
+  "freeze authority unverified": "otoritas freeze belum terverifikasi",
+  "holder share unverified": "pangsa holder belum terverifikasi",
+  "honeypot status unknown": "status honeypot tidak diketahui",
+};
+
+function reasonText(reason, lang) {
+  if (lang === "id") return REASON_ID[reason] ?? reason;
+  return reason;
+}
 
 const MAX_POOLS = 20;
 const MAX_PASSED = 5;
@@ -126,6 +149,9 @@ async function enrich(pool) {
 }
 
 async function main() {
+  // The brief renders in the stored language of its target chat
+  // (TELEGRAM_CHAT_ID), English by default.
+  const lang = getLanguage(config.telegramChatId);
   const payload = await megafilterPools({
     page: 1,
     poolCreatedHourMax: 24,
@@ -173,9 +199,12 @@ async function main() {
             gt_score: round1(item.gtScore),
             developer_holding_pct: round1(item.developerHoldingPercentage),
           },
+          lang,
         });
       } catch (error) {
-        verdict = `Verdict unavailable: ${error.message.slice(0, 80)}`;
+        verdict = t("scout.verdictUnavailable", lang, {
+          error: error.message.slice(0, 80),
+        });
       }
     }
     // One card per coin: contract, price, 24h change, market cap (or
@@ -183,18 +212,23 @@ async function main() {
     // the verdict. A blank line separates one coin from the next.
     // The verdict is model text: escape it, or one stray "<" breaks
     // the whole send under parse_mode HTML.
-    const block = coinCard(item);
+    const block = coinCard(item, lang);
     if (verdict) block.push(escapeHtml(verdict));
     blocks.push(block);
   }
-  const lines = ["Solana new-pool scout, daily brief", ""];
+  const lines = [t("scout.header", lang), ""];
   for (const block of blocks) {
     if (lines.length > 2) lines.push("");
     lines.push(...block);
   }
   lines.push("");
   lines.push(
-    `Screened ${items.length} pools: ${passed.length} passed, ${dropped.length} dropped, ${review.length} passed with unverified flags.`,
+    t("scout.screened", lang, {
+      total: items.length,
+      passed: passed.length,
+      dropped: dropped.length,
+      review: review.length,
+    }),
   );
   if (dropped.length > 0) {
     const reasons = {};
@@ -202,7 +236,11 @@ async function main() {
       for (const reason of item.dropped) reasons[reason] = (reasons[reason] ?? 0) + 1;
     }
     lines.push(
-      `Dropped: ${Object.entries(reasons).map(([r, n]) => `${r} (${n})`).join(", ")}.`,
+      t("scout.dropped", lang, {
+        reasons: Object.entries(reasons)
+          .map(([r, n]) => `${reasonText(r, lang)} (${n})`)
+          .join(", "),
+      }),
     );
   }
   lines.push("Powered by CoinGecko");

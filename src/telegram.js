@@ -27,6 +27,21 @@ export async function sendMessage({ botToken, chatId, text }) {
   });
   if (!response.ok) {
     const body = await response.text().catch(() => "");
+    // A 400 here is usually a broken HTML entity in the text. The
+    // user must never get silence because of it: retry once as plain
+    // text, so the message still arrives (without formatting).
+    if (response.status === 400) {
+      const plain = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: text.replaceAll(/<[^>]*>/g, ""),
+          disable_web_page_preview: true,
+        }),
+      });
+      if (plain.ok) return plain.json();
+    }
     throw new Error(`Telegram ${response.status}: ${body.slice(0, 200)}`);
   }
   return response.json();

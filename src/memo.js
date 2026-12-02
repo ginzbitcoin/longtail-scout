@@ -13,27 +13,29 @@ import {
 import { writeVerdict } from "./upstage.js";
 import { escapeHtml } from "./telegram.js";
 import { fmtPct, fmtPrice, fmtScore, fmtUsd, round1, roundSig3, roundUsd } from "./format.js";
+import { t } from "./i18n.js";
 
 // One line per fact, each with its own symbol, so the memo reads as a
 // checklist instead of one dense paragraph. The contract sits in <code>:
 // Telegram renders it monospace and a tap copies it. The verdict is
 // exactly 3 sentences by prompt (trading, safety, bottom line), so each
-// sentence gets its own line with the matching symbol.
-function authorityLine(label, live) {
-  if (live === true) return `❌ ${label}: live`;
-  if (live === false) return `✅ ${label}: off`;
-  return `❓ ${label}: unverified`;
+// sentence gets its own line with the matching symbol. Labels render in
+// the chat's language (lang); data values never change.
+function authorityLine(label, live, lang) {
+  if (live === true) return `❌ ${label}: ${t("memo.live", lang)}`;
+  if (live === false) return `✅ ${label}: ${t("memo.off", lang)}`;
+  return `❓ ${label}: ${t("memo.unverified", lang)}`;
 }
 
-function honeypotLine(isHoneypot) {
-  if (isHoneypot === true) return "❌ Honeypot: yes";
-  if (isHoneypot === false) return "✅ Honeypot: no";
-  return "⚠️ Honeypot: unknown";
+function honeypotLine(isHoneypot, lang) {
+  if (isHoneypot === true) return `❌ ${t("memo.honeypot", lang)}: ${t("memo.honeypotYes", lang)}`;
+  if (isHoneypot === false) return `✅ ${t("memo.honeypot", lang)}: ${t("memo.honeypotNo", lang)}`;
+  return `⚠️ ${t("memo.honeypot", lang)}: ${t("memo.honeypotUnknown", lang)}`;
 }
 
 const VERDICT_MARKS = ["📊", "🛡️", "🎯"];
 
-export function formatMemo(data, memo) {
+export function formatMemo(data, memo, lang = "en") {
   // The coin name links to its top GeckoTerminal pool, so tapping the
   // name opens the chart. Falls back to plain text when the pool
   // address could not be read.
@@ -42,16 +44,16 @@ export function formatMemo(data, memo) {
     ? `<a href="https://www.geckoterminal.com/solana/pools/${escapeHtml(data.poolAddress)}">${name}</a>`
     : name;
   const lines = [
-    `🔍 Due diligence: ${title} (${escapeHtml(data.symbol)})`,
-    `📋 Contract: <code>${escapeHtml(data.address)}</code>`,
-    `💰 Price: ${fmtPrice(data.price_usd)}`,
-    `💎 MC: ${fmtUsd(data.market_cap_usd)}`,
-    `📊 24h volume: ${fmtUsd(data.volume_24h_usd)}`,
-    `👥 Top-10 holders: ${fmtPct(data.top10_share_pct)}`,
-    authorityLine("Mint authority", data.mint_authority_live),
-    authorityLine("Freeze authority", data.freeze_authority_live),
-    honeypotLine(data.is_honeypot),
-    `⭐ GT score: ${fmtScore(data.gt_score)}`,
+    `🔍 ${t("memo.title", lang)}: ${title} (${escapeHtml(data.symbol)})`,
+    `📋 ${t("memo.contract", lang)}: <code>${escapeHtml(data.address)}</code>`,
+    `💰 ${t("memo.price", lang)}: ${fmtPrice(data.price_usd, lang)}`,
+    `💎 ${t("memo.mc", lang)}: ${fmtUsd(data.market_cap_usd, lang)}`,
+    `📊 ${t("memo.volume24h", lang)}: ${fmtUsd(data.volume_24h_usd, lang)}`,
+    `👥 ${t("memo.top10", lang)}: ${fmtPct(data.top10_share_pct, lang)}`,
+    authorityLine(t("memo.mint", lang), data.mint_authority_live, lang),
+    authorityLine(t("memo.freeze", lang), data.freeze_authority_live, lang),
+    honeypotLine(data.is_honeypot, lang),
+    `⭐ ${t("memo.gt", lang)}: ${fmtScore(data.gt_score, lang)}`,
   ];
   if (memo) {
     const sentences = escapeHtml(memo)
@@ -68,7 +70,7 @@ export function formatMemo(data, memo) {
   return lines.join("\n");
 }
 
-export async function buildCheckMemo(address) {
+export async function buildCheckMemo(address, lang = "en") {
   const info = await getTokenInfo(address);
   const attributes = info?.data?.attributes ?? {};
   // Top pool from the include=top_pools relationship: "solana_<pool>".
@@ -113,8 +115,9 @@ export async function buildCheckMemo(address) {
     memo = await writeVerdict({
       title: `Due-diligence memo for ${data.name} (${address})`,
       data,
+      lang,
     });
   }
 
-  return formatMemo(data, memo);
+  return formatMemo(data, memo, lang);
 }

@@ -14,6 +14,16 @@ import { config } from "./config.js";
 import { sendMessage, escapeHtml } from "./telegram.js";
 import { buildCheckMemo } from "./memo.js";
 import { handleChatText } from "./chat.js";
+import { getLanguage, t } from "./i18n.js";
+import {
+  findCommand,
+  getCommand,
+  usageText,
+  dispatchCommand,
+  helpMessages,
+  helpForCommand,
+  registerCommands,
+} from "./commands.js";
 
 const API = `https://api.telegram.org/bot${config.telegramBotToken}`;
 const OFFSET_FILE = join(
@@ -57,88 +67,130 @@ async function getUpdates(offset) {
   return response.json();
 }
 
-const START_TEXT = [
-  "Hello, I am Long Tail Scout.",
-  "I screen new Solana pools with CoinGecko data and write short verdicts.",
-  "Send /check <solana-token-address> for a due-diligence memo on one token, or /help for the full list.",
-  "You can also just talk to me: paste a token address, name a token, or ask for the rising tokens.",
-  "Powered by CoinGecko",
-].join("\n");
-
-const HELP_TEXT = [
-  "/check <solana-token-address> - due-diligence memo for one token: price, market cap, top-10 holders, mint and freeze authority, honeypot flag, GT score.",
-  "/start - about this bot.",
-  "/help - this list.",
-  "No slash needed: paste a token address, name a token, or ask for the rising tokens and I will answer from live CoinGecko data.",
-  "The daily brief lists the top 5 new Solana pools screened in the last 24 hours.",
-  "Powered by CoinGecko",
-].join("\n");
-
-// Parses "/check <address>", "/start", "/help". The @botname suffix from
-// group chats is stripped. Returns null for anything else.
+// Parses "/check <address>", "/start", "/help", and every command in
+// src/commands.js. The @botname suffix from group chats is stripped.
+// Returns null for anything that is not a slash command. `known` is
+// false for a slash word the bot does not offer, so the caller can
+// answer with a pointer to /help instead of treating it as free text.
 export function parseCommand(text) {
   const trimmed = (text ?? "").trim();
   if (!trimmed.startsWith("/")) return null;
   const [raw, ...rest] = trimmed.split(/\s+/);
   const command = raw.slice(1).split("@")[0].toLowerCase();
-  if (!["start", "help", "check"].includes(command)) return null;
-  return { command, arg: rest.join(" ").trim() };
+  return {
+    command,
+    arg: rest.join(" ").trim(),
+    known: findCommand(command) !== null,
+  };
 }
 
 export async function handleUpdate(update) {
   const message = update?.message;
   if (!message?.text) return;
   const chatId = message.chat.id;
+  // Language is per chat, persisted in logs/chat-languages.json.
+  // Default English; /language switches it (see src/commands.js).
+  const lang = getLanguage(chatId);
+  const ctx = { lang, chatId };
   const botToken = config.telegramBotToken;
   const parsed = parseCommand(message.text);
   if (!parsed) {
     // Free-text chat: address, token name, rising tokens, or open chat.
     try {
-      const reply = await handleChatText(message.text);
+      const reply = await handleChatText(message.text, lang);
       await sendMessage({ botToken, chatId, text: reply });
     } catch (error) {
       await sendMessage({
         botToken,
         chatId,
-        text: `Sorry, I could not answer that: ${escapeHtml(String(error.message).slice(0, 200))}`,
+        text: t("chat.failed", lang, {
+          error: escapeHtml(String(error.message).slice(0, 200)),
+        }),
       });
     }
     return;
   }
+  if (!parsed.known) {
+    await sendMessage({
+      botToken,
+      chatId,
+      text: t("unknown.command", lang, { cmd: escapeHtml(parsed.command) }),
+    });
+    return;
+  }
   if (parsed.command === "start") {
-    await sendMessage({ botToken, chatId, text: START_TEXT });
+    await sendMessage({ botToken, chatId, text: t("start.text", lang) });
     return;
   }
   if (parsed.command === "help") {
-    await sendMessage({ botToken, chatId, text: HELP_TEXT });
+    // /help <command> details one command; bare /help sends the whole
+    // tutorial as sequential messages.
+    const topic = parsed.arg.replace(/^\//, "").toLowerCase();
+    if (topic) {
+      await sendMessage({
+        botToken,
+        chatId,
+        text: helpForCommand(topic, lang),
+      });
+      return;
+    }
+    for (const text of helpMessages(lang)) {
+      await sendMessage({ botToken, chatId, text });
+    }
     return;
   }
-  const address = parsed.arg;
-  if (!address) {
+  if (parsed.command === "check") {
+    const address = parsed.arg;
+    if (!address) {
+      await sendMessage({
+        botToken,
+        chatId,
+        text: usageText(getCommand("check"), lang),
+      });
+      return;
+    }
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) {
+      await sendMessage({
+        botToken,
+        chatId,
+        text: t("check.badAddress", lang, { address: escapeHtml(address) }),
+      });
+      return;
+    }
     await sendMessage({
       botToken,
       chatId,
-      text: "Usage: /check <solana-token-address>\nExample: /check B2HU7PEkoKmhkMhfZa5tFN3YJdwLeLq6Fg85saoo111",
+      text: t("check.checking", lang, { address }),
     });
+    try {
+      const memo = await buildCheckMemo(address, lang);
+      await sendMessage({ botToken, chatId, text: memo });
+    } catch (error) {
+      await sendMessage({
+        botToken,
+        chatId,
+        text: t("check.failed", lang, {
+          address,
+          error: escapeHtml(String(error.message).slice(0, 200)),
+        }),
+      });
+    }
     return;
   }
-  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) {
-    await sendMessage({
-      botToken,
-      chatId,
-      text: `"${escapeHtml(address)}" does not look like a Solana token address. Send /check followed by the token address (32-44 base58 characters).`,
-    });
-    return;
-  }
-  await sendMessage({ botToken, chatId, text: `Checking ${address}...` });
+  // Any other table command: split the arguments on whitespace and run
+  // its handler. A handler answers argument problems with its usage.
+  const args = parsed.arg ? parsed.arg.split(/\s+/) : [];
   try {
-    const memo = await buildCheckMemo(address);
-    await sendMessage({ botToken, chatId, text: memo });
+    const reply = await dispatchCommand(parsed.command, args, ctx);
+    await sendMessage({ botToken, chatId, text: reply });
   } catch (error) {
     await sendMessage({
       botToken,
       chatId,
-      text: `Could not check ${address}: ${escapeHtml(String(error.message).slice(0, 200))}`,
+      text: t("command.failed", lang, {
+        command: escapeHtml(parsed.command),
+        error: escapeHtml(String(error.message).slice(0, 200)),
+      }),
     });
   }
 }
@@ -167,6 +219,15 @@ async function main() {
     const { count } = await processBatch(loadOffset());
     console.log(`Processed ${count} update(s).`);
     return;
+  }
+  // Loop mode only: register the command menu once at startup, so the
+  // / menu in Telegram always matches the COMMANDS table. Best-effort:
+  // a failed registration must not stop the bot.
+  const menu = await registerCommands(config.telegramBotToken);
+  if (menu.ok) {
+    console.log(`Command menu registered (${menu.count} commands).`);
+  } else {
+    console.error(`Command menu not registered: ${menu.error}`);
   }
   console.log("Long Tail Scout bot listening. Press Ctrl+C to stop.");
   let offset = loadOffset();
