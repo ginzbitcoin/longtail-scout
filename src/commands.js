@@ -70,6 +70,10 @@ import {
   commandText,
   normalizeLanguage,
   setLanguage,
+  setAwaitingLanguage,
+  clearAwaitingLanguage,
+  setPendingCommand,
+  setLastToken,
   languageList,
 } from "./i18n.js";
 
@@ -133,6 +137,25 @@ export function usageText(cmd, lang) {
     `${t("label.usage", lang)} ${escapeHtml(cmd.usage)}`,
     `${t("label.example", lang)} ${escapeHtml(cmd.example)}`,
   ].join("\n");
+}
+
+// Usage plus a pending-command flag, so the next plain message can
+// supply the missing argument instead of the user retyping the
+// command. Skipped for follow-up dispatches (ctx.followUp): a second
+// usage reply must not re-arm the flag, or the user could never escape
+// it by typing something else. /check, /language, /tokeninfo, and
+// /ontoken never use this helper: their follow-ups are already handled
+// by routing (a bare address or name goes to a memo) or by their own
+// pending flag.
+function usageWithPending(cmd, ctx, lang) {
+  if (
+    !ctx?.followUp &&
+    ctx?.chatId !== undefined &&
+    ctx?.chatId !== null
+  ) {
+    setPendingCommand(ctx.chatId, cmd.name);
+  }
+  return usageText(cmd, lang);
 }
 
 function withFooter(lines) {
@@ -232,7 +255,7 @@ async function cmdPrice(args, cmd, ctx) {
   const lang = langOf(ctx);
   const id = (args[0] ?? "").toLowerCase();
   const vs = (args[1] ?? "usd").toLowerCase();
-  if (!COIN_ID_RE.test(id) || !COIN_ID_RE.test(vs)) return usageText(cmd, lang);
+  if (!COIN_ID_RE.test(id) || !COIN_ID_RE.test(vs)) return usageWithPending(cmd, ctx, lang);
   const data = await getSimplePrice([id], { vsCurrencies: vs });
   const entry = data?.[id];
   if (!entry || entry[vs] === undefined) {
@@ -253,7 +276,7 @@ async function cmdTokenPrice(args, cmd, ctx) {
   const platform = (args[0] ?? "").toLowerCase();
   const address = args[1] ?? "";
   if (!COIN_ID_RE.test(platform) || !ADDRESS_RE.test(address)) {
-    return usageText(cmd, lang);
+    return usageWithPending(cmd, ctx, lang);
   }
   const data = await getSimpleTokenPrice(platform, [address]);
   const entry = data?.[address.toLowerCase()] ?? data?.[address];
@@ -298,7 +321,7 @@ async function cmdCoins(args, cmd, ctx) {
 async function cmdCoin(args, cmd, ctx) {
   const lang = langOf(ctx);
   const id = (args[0] ?? "").toLowerCase();
-  if (!COIN_ID_RE.test(id)) return usageText(cmd, lang);
+  if (!COIN_ID_RE.test(id)) return usageWithPending(cmd, ctx, lang);
   const coin = await getCoin(id);
   if (!coin?.id) {
     return t("price.notFound", lang, { id });
@@ -319,7 +342,7 @@ async function cmdCoin(args, cmd, ctx) {
 async function cmdTickers(args, cmd, ctx) {
   const lang = langOf(ctx);
   const id = (args[0] ?? "").toLowerCase();
-  if (!COIN_ID_RE.test(id)) return usageText(cmd, lang);
+  if (!COIN_ID_RE.test(id)) return usageWithPending(cmd, ctx, lang);
   const payload = await getCoinTickers(id, { perPage: 5 });
   const tickers = payload?.tickers ?? [];
   if (tickers.length === 0) {
@@ -339,7 +362,7 @@ async function cmdHistory(args, cmd, ctx) {
   const lang = langOf(ctx);
   const id = (args[0] ?? "").toLowerCase();
   const date = args[1] ?? "";
-  if (!COIN_ID_RE.test(id) || !DATE_DMY_RE.test(date)) return usageText(cmd, lang);
+  if (!COIN_ID_RE.test(id) || !DATE_DMY_RE.test(date)) return usageWithPending(cmd, ctx, lang);
   const payload = await getCoinHistory(id, date);
   if (!payload?.id) {
     return t("history.none", lang, { id, date });
@@ -357,7 +380,7 @@ async function cmdChart(args, cmd, ctx) {
   const lang = langOf(ctx);
   const id = (args[0] ?? "").toLowerCase();
   const days = parseDays(args[1]);
-  if (!COIN_ID_RE.test(id) || days === null) return usageText(cmd, lang);
+  if (!COIN_ID_RE.test(id) || days === null) return usageWithPending(cmd, ctx, lang);
   const payload = await getCoinMarketChart(id, { days });
   const summary = chartSummary(payload?.prices);
   return withFooter(
@@ -375,7 +398,7 @@ async function cmdChartRange(args, cmd, ctx) {
   const from = parseDateYmd(args[1]);
   const to = parseDateYmd(args[2]);
   if (!COIN_ID_RE.test(id) || from === null || to === null || to <= from) {
-    return usageText(cmd, lang);
+    return usageWithPending(cmd, ctx, lang);
   }
   const payload = await getCoinMarketChartRange(id, { from, to });
   const summary = chartSummary(payload?.prices);
@@ -392,7 +415,7 @@ async function cmdOhlc(args, cmd, ctx) {
   const lang = langOf(ctx);
   const id = (args[0] ?? "").toLowerCase();
   const days = parseDays(args[1]);
-  if (!COIN_ID_RE.test(id) || days === null) return usageText(cmd, lang);
+  if (!COIN_ID_RE.test(id) || days === null) return usageWithPending(cmd, ctx, lang);
   const candles = await getCoinOhlc(id, { days });
   if (!Array.isArray(candles) || candles.length === 0) {
     return t("ohlc.none", lang, { id });
@@ -411,7 +434,7 @@ async function cmdContract(args, cmd, ctx) {
   const platform = (args[0] ?? "").toLowerCase();
   const address = args[1] ?? "";
   if (!COIN_ID_RE.test(platform) || !ADDRESS_RE.test(address)) {
-    return usageText(cmd, lang);
+    return usageWithPending(cmd, ctx, lang);
   }
   const coin = await getCoinByContract(platform, address);
   if (!coin?.id) {
@@ -434,7 +457,7 @@ async function cmdContractChart(args, cmd, ctx) {
   const address = args[1] ?? "";
   const days = parseDays(args[2]);
   if (!COIN_ID_RE.test(platform) || !ADDRESS_RE.test(address) || days === null) {
-    return usageText(cmd, lang);
+    return usageWithPending(cmd, ctx, lang);
   }
   const payload = await getCoinContractMarketChart(platform, address, { days });
   const summary = chartSummary(payload?.prices);
@@ -452,7 +475,7 @@ async function cmdContractChart(args, cmd, ctx) {
 async function cmdSearch(args, cmd, ctx) {
   const lang = langOf(ctx);
   const query = args.join(" ").trim();
-  if (!query) return usageText(cmd, lang);
+  if (!query) return usageWithPending(cmd, ctx, lang);
   const payload = await searchAll(query);
   const coins = (payload?.coins ?? []).slice(0, 5);
   const exchanges = (payload?.exchanges ?? []).slice(0, 3);
@@ -616,7 +639,7 @@ async function cmdExchangeList(args, cmd, ctx) {
 async function cmdExchange(args, cmd, ctx) {
   const lang = langOf(ctx);
   const id = (args[0] ?? "").toLowerCase();
-  if (!COIN_ID_RE.test(id)) return usageText(cmd, lang);
+  if (!COIN_ID_RE.test(id)) return usageWithPending(cmd, ctx, lang);
   const e = await getExchange(id);
   // The endpoint returns the exchange object directly, with no id
   // field: a missing exchange comes back without a name.
@@ -637,7 +660,7 @@ async function cmdExchange(args, cmd, ctx) {
 async function cmdExchangeTickers(args, cmd, ctx) {
   const lang = langOf(ctx);
   const id = (args[0] ?? "").toLowerCase();
-  if (!COIN_ID_RE.test(id)) return usageText(cmd, lang);
+  if (!COIN_ID_RE.test(id)) return usageWithPending(cmd, ctx, lang);
   const payload = await getExchangeTickers(id, { perPage: 5 });
   const tickers = payload?.tickers ?? [];
   if (tickers.length === 0) {
@@ -710,7 +733,7 @@ async function cmdNfts(args, cmd, ctx) {
 async function cmdNft(args, cmd, ctx) {
   const lang = langOf(ctx);
   const id = args[0] ?? "";
-  if (!id) return usageText(cmd, lang);
+  if (!id) return usageWithPending(cmd, ctx, lang);
   const n = await getNft(id);
   if (!n?.id) {
     return t("nft.notFound", lang, { id });
@@ -750,7 +773,7 @@ async function cmdOnTokenPrice(args, cmd, ctx) {
     .filter((a) => ADDRESS_RE.test(a))
     .slice(0, 5);
   if (!NETWORK_RE.test(network) || addresses.length === 0) {
-    return usageText(cmd, lang);
+    return usageWithPending(cmd, ctx, lang);
   }
   const payload = await getOnchainTokenPriceMulti(network, addresses);
   // The endpoint returns { data: [token, ...] }: each token object
@@ -808,6 +831,15 @@ async function cmdTokenInfo(args, cmd, ctx) {
   if (!meta.name) {
     return t("ontoken.notFound", lang, { network: "solana" });
   }
+  // The user is now looking at this token: remember it for follow-up
+  // questions ("is it safe?").
+  if (ctx?.chatId !== undefined && ctx?.chatId !== null) {
+    setLastToken(ctx.chatId, {
+      address,
+      symbol: meta.symbol ?? "unknown",
+      name: meta.name,
+    });
+  }
   const flags = securityFlags(meta);
   const holders = await getTokenHolders(address);
   const share = top10Share(holders);
@@ -838,7 +870,7 @@ async function cmdTokenInfo(args, cmd, ctx) {
 async function cmdHolders(args, cmd, ctx) {
   const lang = langOf(ctx);
   const address = args[0] ?? "";
-  if (!ADDRESS_RE.test(address)) return usageText(cmd, lang);
+  if (!ADDRESS_RE.test(address)) return usageWithPending(cmd, ctx, lang);
   const payload = await getTokenHolders(address);
   const holders = payload?.data?.attributes?.holders ?? [];
   if (holders.length === 0) {
@@ -858,7 +890,7 @@ async function cmdHolders(args, cmd, ctx) {
 async function cmdTopTraders(args, cmd, ctx) {
   const lang = langOf(ctx);
   const address = args[0] ?? "";
-  if (!ADDRESS_RE.test(address)) return usageText(cmd, lang);
+  if (!ADDRESS_RE.test(address)) return usageWithPending(cmd, ctx, lang);
   const payload = await getTokenTopTraders("solana", address);
   const traders = payload?.data?.attributes?.traders ?? [];
   if (traders.length === 0) {
@@ -881,7 +913,7 @@ async function cmdTopTraders(args, cmd, ctx) {
 async function cmdPool(args, cmd, ctx) {
   const lang = langOf(ctx);
   const address = args[0] ?? "";
-  if (!ADDRESS_RE.test(address)) return usageText(cmd, lang);
+  if (!ADDRESS_RE.test(address)) return usageWithPending(cmd, ctx, lang);
   const payload = await getPoolInfo("solana", address);
   // /pools/{address}/info returns the pool's tokens, not pool-level
   // price or volume: data is [base token, quote token], each with its
@@ -911,7 +943,7 @@ async function cmdOhlcv(args, cmd, ctx) {
   const address = args[0] ?? "";
   const timeframe = (args[1] ?? "day").toLowerCase();
   if (!ADDRESS_RE.test(address) || !["day", "hour", "minute"].includes(timeframe)) {
-    return usageText(cmd, lang);
+    return usageWithPending(cmd, ctx, lang);
   }
   const payload = await getPoolOhlcv(address, { timeframe });
   const candles = payload?.data?.attributes?.ohlcv_list ?? [];
@@ -956,7 +988,7 @@ function tradeLines(trades, header, lang) {
 async function cmdPoolTrades(args, cmd, ctx) {
   const lang = langOf(ctx);
   const address = args[0] ?? "";
-  if (!ADDRESS_RE.test(address)) return usageText(cmd, lang);
+  if (!ADDRESS_RE.test(address)) return usageWithPending(cmd, ctx, lang);
   const payload = await getPoolTrades("solana", address);
   const trades = payload?.data ?? [];
   if (trades.length === 0) {
@@ -968,7 +1000,7 @@ async function cmdPoolTrades(args, cmd, ctx) {
 async function cmdTokenTrades(args, cmd, ctx) {
   const lang = langOf(ctx);
   const address = args[0] ?? "";
-  if (!ADDRESS_RE.test(address)) return usageText(cmd, lang);
+  if (!ADDRESS_RE.test(address)) return usageWithPending(cmd, ctx, lang);
   const payload = await getTokenTrades("solana", address);
   const trades = payload?.data ?? [];
   if (trades.length === 0) {
@@ -1019,7 +1051,7 @@ async function cmdMegafilter(args, cmd, ctx) {
 async function cmdSearchPools(args, cmd, ctx) {
   const lang = langOf(ctx);
   const query = args.join(" ").trim();
-  if (!query) return usageText(cmd, lang);
+  if (!query) return usageWithPending(cmd, ctx, lang);
   const payload = await searchPools(query);
   return poolsToCards(
     payload?.data ?? [],
@@ -1049,7 +1081,7 @@ async function cmdWallet(args, cmd, ctx) {
   const lang = langOf(ctx);
   const address = args[0] ?? "";
   const networks = (args[1] ?? "solana").toLowerCase();
-  if (!ADDRESS_RE.test(address)) return usageText(cmd, lang);
+  if (!ADDRESS_RE.test(address)) return usageWithPending(cmd, ctx, lang);
   const payload = await getWalletBalances(address, { networks });
   // Shape: { data: { attributes: { total_value_usd, total_holdings,
   // balances: [{ network, address, name, symbol, balance, price_usd,
@@ -1088,7 +1120,7 @@ async function cmdPnl(args, cmd, ctx) {
   const lang = langOf(ctx);
   const address = args[0] ?? "";
   const networks = (args[1] ?? "solana").toLowerCase();
-  if (!ADDRESS_RE.test(address)) return usageText(cmd, lang);
+  if (!ADDRESS_RE.test(address)) return usageWithPending(cmd, ctx, lang);
   const payload = await getWalletPnl(address, { networks });
   // Fields are total_realized_pnl_usd / total_unrealized_pnl_usd;
   // total PnL is their sum.
@@ -1113,7 +1145,7 @@ async function cmdWalletTrades(args, cmd, ctx) {
   const network = (args[0] ?? "").toLowerCase();
   const address = args[1] ?? "";
   if (!NETWORK_RE.test(network) || !ADDRESS_RE.test(address)) {
-    return usageText(cmd, lang);
+    return usageWithPending(cmd, ctx, lang);
   }
   const payload = await getWalletTrades(network, address);
   const trades = payload?.data ?? [];
@@ -1132,7 +1164,7 @@ async function cmdWalletTransfers(args, cmd, ctx) {
   const network = (args[0] ?? "").toLowerCase();
   const address = args[1] ?? "";
   if (!NETWORK_RE.test(network) || !ADDRESS_RE.test(address)) {
-    return usageText(cmd, lang);
+    return usageWithPending(cmd, ctx, lang);
   }
   const payload = await getWalletTransfers(network, address);
   const transfers = payload?.data ?? [];
@@ -1159,15 +1191,22 @@ async function cmdLanguage(args, cmd, ctx) {
   const chatId = ctx?.chatId;
   const lang = langOf(ctx);
   if (!args || args.length === 0) {
-    // No argument: show the list, do not change the language.
+    // No argument: show the list, do not change the language. The
+    // next plain message may pick a language by name.
+    if (chatId !== undefined && chatId !== null) setAwaitingLanguage(chatId);
     return [t("language.list", lang), languageList()].join("\n");
   }
   const next = normalizeLanguage(args.join(" "));
   if (!next) {
     // Unknown language: show the full list instead of a bare error.
+    // The next plain message may pick a language by name.
+    if (chatId !== undefined && chatId !== null) setAwaitingLanguage(chatId);
     return [t("language.list", lang), languageList()].join("\n");
   }
-  if (chatId !== undefined && chatId !== null) setLanguage(chatId, next);
+  if (chatId !== undefined && chatId !== null) {
+    setLanguage(chatId, next);
+    clearAwaitingLanguage(chatId);
+  }
   return t("language.set", next);
 }
 
@@ -1208,7 +1247,7 @@ export const COMMANDS = [
     name: "language",
     group: "General",
     short: "Change the bot language (14 languages).",
-    long: "Changes the bot language for this chat. Available languages: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). With no argument, shows the list of available languages. Every bot reply after that uses the chosen language.",
+    long: "Changes the bot language for this chat. Available languages: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). With no argument, shows the list of available languages. After the list appears, just reply with a language name to switch. Every bot reply after that uses the chosen language.",
     usage: "/language [language]",
     example: "/language spanish",
     endpoint: "-",

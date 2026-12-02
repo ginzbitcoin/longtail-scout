@@ -101,6 +101,126 @@ export function setLanguage(chatId, lang) {
   writeFileSync(LANG_FILE, JSON.stringify(all, null, 2));
 }
 
+// Pending language choice: set when the bot shows the language list,
+// so the next plain message can pick a language by name. Same disk
+// approach as the chat-language file, one flag per chat, in
+// logs/pending-language.json (gitignored). The flag is one-shot: it is
+// cleared as soon as the next message arrives, whether it picks a
+// language or not, and any slash command clears it too.
+const PENDING_FILE =
+  process.env.PENDING_LANGUAGE_FILE ??
+  join(root, "logs", "pending-language.json");
+
+function loadPending() {
+  try {
+    const data = JSON.parse(readFileSync(PENDING_FILE, "utf8"));
+    return data && typeof data === "object" ? data : {};
+  } catch {
+    return {};
+  }
+}
+
+export function isAwaitingLanguage(chatId) {
+  return loadPending()[String(chatId)] === true;
+}
+
+export function setAwaitingLanguage(chatId) {
+  const all = loadPending();
+  all[String(chatId)] = true;
+  mkdirSync(dirname(PENDING_FILE), { recursive: true });
+  writeFileSync(PENDING_FILE, JSON.stringify(all, null, 2));
+}
+
+export function clearAwaitingLanguage(chatId) {
+  const all = loadPending();
+  if (!(String(chatId) in all)) return;
+  delete all[String(chatId)];
+  writeFileSync(PENDING_FILE, JSON.stringify(all, null, 2));
+}
+
+// Last token: the Solana token the user is currently looking at. Set
+// whenever the bot shows a token memo (/check, address route, token-name
+// route) or a single-token security card (/tokeninfo). Replaced on each
+// new token; never cleared by other commands. Stored as {address,
+// symbol, name} in logs/last-token.json (gitignored), so a follow-up
+// question ("is it safe?") can be answered about THIS token.
+const LAST_TOKEN_FILE =
+  process.env.LAST_TOKEN_FILE ?? join(root, "logs", "last-token.json");
+
+function loadLastTokens() {
+  try {
+    const data = JSON.parse(readFileSync(LAST_TOKEN_FILE, "utf8"));
+    return data && typeof data === "object" ? data : {};
+  } catch {
+    return {};
+  }
+}
+
+export function getLastToken(chatId) {
+  const stored = loadLastTokens()[String(chatId)];
+  return stored && typeof stored.address === "string" ? stored : null;
+}
+
+export function setLastToken(chatId, token) {
+  const all = loadLastTokens();
+  all[String(chatId)] = {
+    address: token.address,
+    symbol: token.symbol ?? "unknown",
+    name: token.name ?? "unknown",
+  };
+  mkdirSync(dirname(LAST_TOKEN_FILE), { recursive: true });
+  writeFileSync(LAST_TOKEN_FILE, JSON.stringify(all, null, 2));
+}
+
+export function clearLastToken(chatId) {
+  const all = loadLastTokens();
+  if (!(String(chatId) in all)) return;
+  delete all[String(chatId)];
+  writeFileSync(LAST_TOKEN_FILE, JSON.stringify(all, null, 2));
+}
+
+// Pending command: set when a command replies with its usage because a
+// required argument is missing or invalid, so the next plain message
+// can supply the argument instead of the user retyping the command.
+// One-shot, like the language flag: cleared as soon as the next message
+// arrives, and any slash command clears it too. Stored as the command
+// name in logs/pending-command.json (gitignored). /check never sets it
+// (a bare address or token name already routes to a memo) and neither
+// does /language (it has its own pending flag) or /tokeninfo and
+// /ontoken (a bare address routes to a memo, which holds the same facts
+// and more).
+const PENDING_COMMAND_FILE =
+  process.env.PENDING_COMMAND_FILE ??
+  join(root, "logs", "pending-command.json");
+
+function loadPendingCommands() {
+  try {
+    const data = JSON.parse(readFileSync(PENDING_COMMAND_FILE, "utf8"));
+    return data && typeof data === "object" ? data : {};
+  } catch {
+    return {};
+  }
+}
+
+export function getPendingCommand(chatId) {
+  const stored = loadPendingCommands()[String(chatId)];
+  return typeof stored === "string" && stored.length > 0 ? stored : null;
+}
+
+export function setPendingCommand(chatId, command) {
+  const all = loadPendingCommands();
+  all[String(chatId)] = command;
+  mkdirSync(dirname(PENDING_COMMAND_FILE), { recursive: true });
+  writeFileSync(PENDING_COMMAND_FILE, JSON.stringify(all, null, 2));
+}
+
+export function clearPendingCommand(chatId) {
+  const all = loadPendingCommands();
+  if (!(String(chatId) in all)) return;
+  delete all[String(chatId)];
+  writeFileSync(PENDING_COMMAND_FILE, JSON.stringify(all, null, 2));
+}
+
 // t(key, lang, vars): look up a string, fall back to English, then to
 // the key itself. {placeholders} are replaced from vars.
 export function t(key, lang = DEFAULT_LANG, vars = {}) {
@@ -222,7 +342,7 @@ const STRINGS = {
   // /language command
   "language.set": { en: "Language set to English. From now on I will answer in English.", id: "Bahasa diubah ke Bahasa Indonesia. Mulai sekarang saya akan menjawab dalam Bahasa Indonesia.", es: "Idioma cambiado a Español. A partir de ahora responderé en Español.", fr: "Langue changée en Français. Désormais, je répondrai en Français.", de: "Sprache auf Deutsch umgestellt. Ab jetzt antworte ich auf Deutsch.", pt: "Idioma alterado para Português. A partir de agora, responderei em Português.", ru: "Язык изменён на Русский. С этого момента я буду отвечать на русском.", zh: "语言已切换为中文。从现在起，我将用中文回答。", ja: "言語を日本語に変更しました。これからは日本語で答えます。", ko: "언어가 한국어로 변경되었습니다. 이제부터 한국어로 답변하겠습니다.", ar: "تم تغيير اللغة إلى العربية. من الآن سأجيب بالعربية.", hi: "भाषा हिन्दी में बदल दी गई। अब से मैं हिन्दी में जवाब दूँगा।", tr: "Dil Türkçe olarak değiştirildi. Bundan sonra Türkçe yanıt vereceğim.", it: "Lingua cambiata in Italiano. Da ora rispondero in italiano." },
   "language.default": { en: "Language set to English (the default). I will answer in English.", id: "Bahasa diubah ke English (default). Saya akan menjawab dalam Bahasa Inggris.", es: "Idioma cambiado a English (predeterminado). Responderé en inglés.", fr: "Langue changée en English (par défaut). Je répondrai en anglais.", de: "Sprache auf English umgestellt (Standard). Ich antworte auf Englisch.", pt: "Idioma alterado para English (padrão). Responderei em inglês.", ru: "Язык изменён на English (по умолчанию). Я буду отвечать на английском.", zh: "语言已切换为 English（默认）。我将用英语回答。", ja: "言語を English（デフォルト）に変更しました。英語で答えます。", ko: "언어가 English(기본값)로 변경되었습니다. 영어로 답변하겠습니다.", ar: "تم تغيير اللغة إلى English (الافتراضية). سأجيب بالإنجليزية.", hi: "भाषा English (डिफ़ॉल्ट) में बदल दी गई। मैं अंग्रेज़ी में जवाब दूँगा।", tr: "Dil English (varsayılan) olarak değiştirildi. İngilizce yanıt vereceğim.", it: "Lingua cambiata in English (predefinita). Rispondero in inglese." },
-  "language.list": { en: "Here are the languages I speak. Send /language followed by a language to switch:", id: "Ini bahasa yang saya kuasai. Kirim /language diikuti bahasa untuk berganti:", es: "Hablo estos idiomas. Envía /language seguido de un idioma para cambiar:", fr: "Je parle ces langues. Envoie /language suivi d'une langue pour changer :", de: "Ich spreche diese Sprachen. Sende /language gefolgt von einer Sprache, um zu wechseln:", pt: "Eu falo estes idiomas. Envie /language seguido de um idioma para trocar:", ru: "Я говорю на этих языках. Отправь /language и язык, чтобы переключиться:", zh: "我会说这些语言。发送 /language 后跟一种语言即可切换：", ja: "対応言語は次のとおりです。/language の後に言語を付けて切り替えてください：", ko: "제가 사용하는 언어입니다. /language 뒤에 언어를 입력하여 전환하세요:", ar: "هذه هي اللغات التي أتحدثها. أرسل /language متبوعا بلغة للتبديل:", hi: "मैं ये भाषाएँ बोलता हूँ। /language के बाद कोई भाषा लिखकर बदलें:", tr: "Konuştuğum diller şunlar. /language komutundan sonra bir dil yazarak değiştirin:", it: "Queste sono le lingue che parlo. Invia /language seguito da una lingua per cambiare:" },
+  "language.list": { en: "Here are the languages I speak. Send /language followed by a language to switch, or just reply with a language name:", id: "Ini bahasa yang saya kuasai. Kirim /language diikuti bahasa untuk berganti, atau balas saja dengan nama bahasa:", es: "Hablo estos idiomas. Envía /language seguido de un idioma para cambiar, o simplemente responde con el nombre de un idioma:", fr: "Je parle ces langues. Envoie /language suivi d'une langue pour changer, ou réponds simplement avec le nom d'une langue :", de: "Ich spreche diese Sprachen. Sende /language gefolgt von einer Sprache, um zu wechseln, oder antworte einfach mit dem Namen einer Sprache:", pt: "Eu falo estes idiomas. Envie /language seguido de um idioma para trocar, ou apenas responda com o nome de um idioma:", ru: "Я говорю на этих языках. Отправь /language и язык, чтобы переключиться, или просто ответь названием языка:", zh: "我会说这些语言。发送 /language 后跟一种语言即可切换，或直接回复一种语言名称：", ja: "対応言語は次のとおりです。/language の後に言語を付けて切り替えるか、言語名をそのまま返信してください：", ko: "제가 사용하는 언어입니다. /language 뒤에 언어를 입력하여 전환하거나, 언어 이름을 그대로 답장하세요:", ar: "هذه هي اللغات التي أتحدثها. أرسل /language متبوعا بلغة للتبديل، أو رد ببساطة باسم اللغة:", hi: "मैं ये भाषाएँ बोलता हूँ। /language के बाद कोई भाषा लिखकर बदलें, या बस किसी भाषा का नाम लिखकर जवाब दें:", tr: "Konuştuğum diller şunlar. /language komutundan sonra bir dil yazarak değiştirin ya da sadece bir dil adı yazarak yanıt verin:", it: "Queste sono le lingue che parlo. Invia /language seguito da una lingua per cambiare, oppure rispondi semplicemente con il nome di una lingua:" },
 };
 
 // Command reply strings (commands.js). Headers, empty states, and
@@ -341,7 +461,7 @@ const COMMAND_TEXT = {
     start: { short: "Tentang bot ini.", long: "Memperkenalkan bot: apa yang disaring, apa yang bisa dilakukan, dan cara memulai." },
     help: { short: "Tutorial lengkap untuk semua perintah.", long: "Mengirim tutorial lengkap semua perintah. Tambah nama perintah untuk detail lengkap satu perintah saja." },
     check: { short: "Memo uji tuntas untuk satu token Solana.", long: "Memo lengkap untuk satu token Solana: harga, kap. pasar, volume 24 jam, pemegang top-10, otoritas mint dan freeze, flag honeypot, skor GT, dan verdict 3 kalimat. Nama coin menaut ke pool GeckoTerminal teratas dan kontrak tampil monospace sehingga bisa diketuk untuk menyalin." },
-    language: { short: "Ubah bahasa bot (14 bahasa).", long: "Mengubah bahasa bot untuk chat ini. Bahasa yang tersedia: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). Tanpa argumen, menampilkan daftar bahasa yang tersedia. Semua balasan bot sesudahnya memakai bahasa yang dipilih." },
+    language: { short: "Ubah bahasa bot (14 bahasa).", long: "Mengubah bahasa bot untuk chat ini. Bahasa yang tersedia: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). Tanpa argumen, menampilkan daftar bahasa yang tersedia. Sesudah daftar muncul, balas saja dengan nama bahasa untuk berganti. Semua balasan bot sesudahnya memakai bahasa yang dipilih." },
     price: { short: "Harga terkini satu coin berdasarkan ID CoinGecko.", long: "Harga terkini satu coin, dengan perubahan 24 jam dan kap. pasar. Pakai ID CoinGecko (nama huruf kecil), bukan simbol ticker: bitcoin, bukan BTC. Tambah argumen kedua untuk mata uang vs lain, misalnya eur." },
     tokenprice: { short: "Harga token berdasarkan alamat kontrak di satu platform.", long: "Harga terkini satu token berdasarkan alamat kontraknya di satu platform (solana, ethereum, binance-smart-chain, base, dan lainnya)." },
     currencies: { short: "Semua mata uang vs untuk harga.", long: "Menampilkan semua mata uang vs yang didukung API untuk harga (usd, eur, btc, eth, dan lainnya). Pakai salah satunya sebagai argumen kedua /price." },
@@ -393,7 +513,7 @@ const COMMAND_TEXT = {
     start: { short: "Acerca de este bot.", long: "Presenta el bot: qué revisa, qué puede hacer y cómo empezar." },
     help: { short: "Tutorial completo de todos los comandos.", long: "Envía el tutorial completo de todos los comandos. Añade el nombre de un comando para ver el detalle completo de un solo comando." },
     check: { short: "Informe de diligencia debida de un token de Solana.", long: "Informe completo de un token de Solana: precio, capitalización de mercado, volumen en 24 h, top 10 de holders, autoridad de mint y de freeze, señal de honeypot, puntuación GT y un veredicto de 3 frases. El nombre de la moneda enlaza con su pool principal de GeckoTerminal y el contrato se muestra en monoespaciado para copiarlo con un toque." },
-    language: { short: "Cambia el idioma del bot (14 idiomas).", long: "Cambia el idioma del bot para este chat. Idiomas disponibles: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). Sin argumento, muestra la lista de idiomas disponibles. Todas las respuestas del bot a partir de ahí usan el idioma elegido." },
+    language: { short: "Cambia el idioma del bot (14 idiomas).", long: "Cambia el idioma del bot para este chat. Idiomas disponibles: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). Sin argumento, muestra la lista de idiomas disponibles. Cuando aparezca la lista, responde con el nombre de un idioma para cambiar. Todas las respuestas del bot a partir de ahí usan el idioma elegido." },
     price: { short: "Precio actual de una moneda por ID de CoinGecko.", long: "El precio actual de una moneda, con su cambio en 24 h y su capitalización de mercado. Usa un ID de CoinGecko (nombre en minúsculas), no un símbolo: bitcoin, no BTC. Añade un segundo argumento para otra moneda vs, por ejemplo eur." },
     tokenprice: { short: "Precio de un token por dirección de contrato en una plataforma.", long: "El precio actual de un token por su dirección de contrato en una plataforma (solana, ethereum, binance-smart-chain, base y más)." },
     currencies: { short: "Todas las monedas vs para precios.", long: "Muestra todas las monedas vs que admite la API para precios (usd, eur, btc, eth y más). Usa una como segundo argumento de /price." },
@@ -445,7 +565,7 @@ const COMMAND_TEXT = {
     start: { short: "À propos de ce bot.", long: "Présente le bot : ce qu'il passe au crible, ce qu'il peut faire et comment commencer." },
     help: { short: "Tutoriel complet pour toutes les commandes.", long: "Envoie le tutoriel complet de toutes les commandes. Ajoute le nom d'une commande pour le détail complet d'une seule commande." },
     check: { short: "Mémo de due diligence pour un token Solana.", long: "Mémo complet pour un token Solana : prix, capitalisation, volume 24 h, top 10 des détenteurs, autorité de mint et de freeze, signal honeypot, score GT et un verdict en 3 phrases. Le nom de la monnaie renvoie vers son pool principal GeckoTerminal et le contrat s'affiche en monospace pour être copié d'un toucher." },
-    language: { short: "Change la langue du bot (14 langues).", long: "Change la langue du bot pour ce chat. Langues disponibles : Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). Sans argument, affiche la liste des langues disponibles. Toutes les réponses du bot ensuite utilisent la langue choisie." },
+    language: { short: "Change la langue du bot (14 langues).", long: "Change la langue du bot pour ce chat. Langues disponibles : Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). Sans argument, affiche la liste des langues disponibles. Quand la liste apparaît, réponds avec le nom d'une langue pour changer. Toutes les réponses du bot ensuite utilisent la langue choisie." },
     price: { short: "Prix actuel d'une monnaie par ID CoinGecko.", long: "Le prix actuel d'une monnaie, avec sa variation 24 h et sa capitalisation. Utilise un ID CoinGecko (nom en minuscules), pas un symbole : bitcoin, pas BTC. Ajoute un deuxième argument pour une autre monnaie vs, par exemple eur." },
     tokenprice: { short: "Prix d'un token par adresse de contrat sur une plateforme.", long: "Le prix actuel d'un token par son adresse de contrat sur une plateforme (solana, ethereum, binance-smart-chain, base et plus)." },
     currencies: { short: "Toutes les monnaies vs pour les prix.", long: "Liste toutes les monnaies vs prises en charge par l'API pour les prix (usd, eur, btc, eth et plus). Utilise-en une comme deuxième argument de /price." },
@@ -497,7 +617,7 @@ const COMMAND_TEXT = {
     start: { short: "Über diesen Bot.", long: "Stellt den Bot vor: was er prüft, was er kann und wie man startet." },
     help: { short: "Vollständiges Tutorial für alle Befehle.", long: "Sendet das vollständige Tutorial für alle Befehle. Füge einen Befehlsnamen hinzu, um nur die Details zu einem Befehl zu sehen." },
     check: { short: "Due-Diligence-Memo für einen Solana-Token.", long: "Vollständiges Memo für einen Solana-Token: Preis, Marktkapitalisierung, Volumen 24 h, Top-10-Halter, Mint- und Freeze-Befugnis, Honeypot-Hinweis, GT-Score und eine Bewertung in 3 Sätzen. Der Coin-Name verlinkt auf seinen Top-Pool bei GeckoTerminal und der Vertrag wird in Monospace angezeigt, damit man ihn per Tippen kopieren kann." },
-    language: { short: "Bot-Sprache ändern (14 Sprachen).", long: "Ändert die Bot-Sprache für diesen Chat. Verfügbare Sprachen: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). Ohne Argument zeigt sie die Liste der verfügbaren Sprachen. Alle Bot-Antworten danach nutzen die gewählte Sprache." },
+    language: { short: "Bot-Sprache ändern (14 Sprachen).", long: "Ändert die Bot-Sprache für diesen Chat. Verfügbare Sprachen: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). Ohne Argument zeigt sie die Liste der verfügbaren Sprachen. Wenn die Liste erscheint, antworte einfach mit dem Namen einer Sprache, um zu wechseln. Alle Bot-Antworten danach nutzen die gewählte Sprache." },
     price: { short: "Aktueller Preis eines Coins nach CoinGecko-ID.", long: "Der aktuelle Preis eines Coins, mit seiner 24-h-Änderung und Marktkapitalisierung. Nutze eine CoinGecko-ID (Kleinbuchstaben-Name), kein Ticker-Symbol: bitcoin, nicht BTC. Füge ein zweites Argument für eine andere Vs-Währung hinzu, zum Beispiel eur." },
     tokenprice: { short: "Token-Preis nach Vertragsadresse auf einer Plattform.", long: "Der aktuelle Preis eines Tokens nach seiner Vertragsadresse auf einer Plattform (solana, ethereum, binance-smart-chain, base und mehr)." },
     currencies: { short: "Alle Vs-Währungen für Preise.", long: "Listet jede Vs-Währung, die die API für Preise unterstützt (usd, eur, btc, eth und mehr). Nutze eine als zweites Argument von /price." },
@@ -549,7 +669,7 @@ const COMMAND_TEXT = {
     start: { short: "Sobre este bot.", long: "Apresenta o bot: o que ele analisa, o que pode fazer e como começar." },
     help: { short: "Tutorial completo de todos os comandos.", long: "Envia o tutorial completo de todos os comandos. Adicione o nome de um comando para ver o detalhe completo de um só comando." },
     check: { short: "Relatório de due diligence de um token Solana.", long: "Relatório completo de um token Solana: preço, capitalização de mercado, volume 24 h, top 10 de detentores, autoridade de mint e de freeze, sinal de honeypot, pontuação GT e um veredito em 3 frases. O nome da moeda leva à sua pool principal no GeckoTerminal e o contrato aparece em monospace para copiar com um toque." },
-    language: { short: "Troca o idioma do bot (14 idiomas).", long: "Troca o idioma do bot para este chat. Idiomas disponíveis: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). Sem argumento, mostra a lista de idiomas disponíveis. Todas as respostas do bot depois disso usam o idioma escolhido." },
+    language: { short: "Troca o idioma do bot (14 idiomas).", long: "Troca o idioma do bot para este chat. Idiomas disponíveis: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). Sem argumento, mostra a lista de idiomas disponíveis. Quando a lista aparecer, responda com o nome de um idioma para trocar. Todas as respostas do bot depois disso usam o idioma escolhido." },
     price: { short: "Preço atual de uma moeda pelo ID da CoinGecko.", long: "O preço atual de uma moeda, com sua variação de 24 h e capitalização de mercado. Use um ID da CoinGecko (nome em minúsculas), não um símbolo: bitcoin, não BTC. Adicione um segundo argumento para outra moeda vs, por exemplo eur." },
     tokenprice: { short: "Preço de um token pelo endereço do contrato em uma plataforma.", long: "O preço atual de um token pelo seu endereço de contrato em uma plataforma (solana, ethereum, binance-smart-chain, base e mais)." },
     currencies: { short: "Todas as moedas vs para preços.", long: "Mostra todas as moedas vs que a API suporta para preços (usd, eur, btc, eth e mais). Use uma como segundo argumento de /price." },
@@ -601,7 +721,7 @@ const COMMAND_TEXT = {
     start: { short: "Об этом боте.", long: "Представляет бота: что он проверяет, что умеет и как начать." },
     help: { short: "Полное руководство по всем командам.", long: "Отправляет полное руководство по всем командам. Добавь имя команды, чтобы увидеть подробности только по одной команде." },
     check: { short: "Отчёт о проверке одного токена Solana.", long: "Полный отчёт по одному токену Solana: цена, капитализация, объём 24 ч, топ-10 держателей, право минта и заморозки, флаг ханипота, GT-оценка и вердикт из 3 предложений. Имя монеты ссылается на её топ-пул в GeckoTerminal, а контракт показан моноширинным шрифтом, чтобы его можно было скопировать касанием." },
-    language: { short: "Сменить язык бота (14 языков).", long: "Меняет язык бота для этого чата. Доступные языки: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). Без аргумента показывает список доступных языков. Все ответы бота после этого будут на выбранном языке." },
+    language: { short: "Сменить язык бота (14 языков).", long: "Меняет язык бота для этого чата. Доступные языки: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). Без аргумента показывает список доступных языков. Когда появится список, просто ответь названием языка, чтобы переключиться. Все ответы бота после этого будут на выбранном языке." },
     price: { short: "Текущая цена монеты по ID CoinGecko.", long: "Текущая цена монеты, её изменение за 24 ч и капитализация. Используй ID CoinGecko (строчное имя), а не тикер: bitcoin, а не BTC. Добавь второй аргумент для другой валюты vs, например eur." },
     tokenprice: { short: "Цена токена по адресу контракта на платформе.", long: "Текущая цена токена по его адресу контракта на платформе (solana, ethereum, binance-smart-chain, base и другие)." },
     currencies: { short: "Все валюты vs для цен.", long: "Список всех валют vs, которые API поддерживает для цен (usd, eur, btc, eth и другие). Используй одну как второй аргумент /price." },
@@ -653,7 +773,7 @@ const COMMAND_TEXT = {
     start: { short: "关于本机器人。", long: "介绍本机器人：它筛选什么、能做什么，以及如何开始。" },
     help: { short: "所有命令的完整教程。", long: "发送所有命令的完整教程。加上一个命令名称，可查看单个命令的完整详情。" },
     check: { short: "单个 Solana 代币的尽职调查报告。", long: "单个 Solana 代币的完整报告：价格、市值、24小时成交量、前十持有者、铸造和冻结权限、蜜罐标记、GT 评分，以及三句话结论。币名链接到它在 GeckoTerminal 上的主要资金池，合约以等宽字体显示，点按即可复制。" },
-    language: { short: "切换机器人语言（14 种语言）。", long: "切换本聊天中机器人的语言。可用语言：Arabic - العربية (ar)、Chinese Simplified - 中文 (zh)、English (en)、French - Français (fr)、German - Deutsch (de)、Hindi - हिन्दी (hi)、Indonesian - Bahasa Indonesia (id)、Italian - Italiano (it)、Japanese - 日本語 (ja)、Korean - 한국어 (ko)、Portuguese - Português (pt)、Russian - Русский (ru)、Spanish - Español (es)、Turkish - Türkçe (tr)。不带参数时，显示可用语言列表。此后机器人所有回复都使用所选语言。" },
+    language: { short: "切换机器人语言（14 种语言）。", long: "切换本聊天中机器人的语言。可用语言：Arabic - العربية (ar)、Chinese Simplified - 中文 (zh)、English (en)、French - Français (fr)、German - Deutsch (de)、Hindi - हिन्दी (hi)、Indonesian - Bahasa Indonesia (id)、Italian - Italiano (it)、Japanese - 日本語 (ja)、Korean - 한국어 (ko)、Portuguese - Português (pt)、Russian - Русский (ru)、Spanish - Español (es)、Turkish - Türkçe (tr)。不带参数时，显示可用语言列表。列表出现后，直接回复一种语言名称即可切换。此后机器人所有回复都使用所选语言。" },
     price: { short: "按 CoinGecko ID 查询单个币的当前价格。", long: "单个币的当前价格，含24小时涨跌和市值。请使用 CoinGecko ID（小写名称），而不是代码：bitcoin，而不是 BTC。可添加第二个参数指定另一种 vs 货币，例如 eur。" },
     tokenprice: { short: "按合约地址查询单个平台上的代币价格。", long: "按合约地址查询单个平台（solana、ethereum、binance-smart-chain、base 等）上单个代币的当前价格。" },
     currencies: { short: "所有可用于价格的 vs 货币。", long: "列出 API 支持的所有用于价格的 vs 货币（usd、eur、btc、eth 等）。可将其中的一种用作 /price 的第二个参数。" },
@@ -705,7 +825,7 @@ const COMMAND_TEXT = {
     start: { short: "このボットについて。", long: "ボットを紹介します。何をスクリーニングし、何ができて、どう始めるか。" },
     help: { short: "全コマンドの完全チュートリアル。", long: "全コマンドの完全なチュートリアルを送ります。コマンド名を付けると、その1つのコマンドの詳細だけを表示します。" },
     check: { short: "1つのSolanaトークンのデューデリジェンスメモ。", long: "1つのSolanaトークンの完全なメモ：価格、時価総額、24時間出来高、トップ10ホルダー、ミント権限とフリーズ権限、ハニーポットフラグ、GTスコア、3文の判定。コイン名はトップのGeckoTerminalプールにリンクし、コントラクトは等幅で表示されるのでタップでコピーできます。" },
-    language: { short: "ボットの言語を変更（14言語）。", long: "このチャットのボット言語を変更します。利用可能な言語：Arabic - العربية (ar)、Chinese Simplified - 中文 (zh)、English (en)、French - Français (fr)、German - Deutsch (de)、Hindi - हिन्दी (hi)、Indonesian - Bahasa Indonesia (id)、Italian - Italiano (it)、Japanese - 日本語 (ja)、Korean - 한국어 (ko)、Portuguese - Português (pt)、Russian - Русский (ru)、Spanish - Español (es)、Turkish - Türkçe (tr)。引数なしでは利用可能な言語の一覧を表示します。以後のボットの返信はすべて選択した言語になります。" },
+    language: { short: "ボットの言語を変更（14言語）。", long: "このチャットのボット言語を変更します。利用可能な言語：Arabic - العربية (ar)、Chinese Simplified - 中文 (zh)、English (en)、French - Français (fr)、German - Deutsch (de)、Hindi - हिन्दी (hi)、Indonesian - Bahasa Indonesia (id)、Italian - Italiano (it)、Japanese - 日本語 (ja)、Korean - 한국어 (ko)、Portuguese - Português (pt)、Russian - Русский (ru)、Spanish - Español (es)、Turkish - Türkçe (tr)。引数なしでは利用可能な言語の一覧を表示します。一覧が表示されたら、言語名を返信するだけで切り替えられます。以後のボットの返信はすべて選択した言語になります。" },
     price: { short: "CoinGecko IDで1つのコインの現在価格。", long: "1つのコインの現在価格、24時間変動、時価総額。CoinGecko ID（小文字の名前）を使ってください。ティッカーではありません。bitcoinであってBTCではありません。第2引数で他のvs通貨も指定できます。例：eur。" },
     tokenprice: { short: "1つのプラットフォームでのトークン価格（コントラクトアドレス指定）。", long: "1つのプラットフォーム（solana、ethereum、binance-smart-chain、baseなど）での、コントラクトアドレス指定による1つのトークンの現在価格。" },
     currencies: { short: "価格で使えるすべてのvs通貨。", long: "APIが価格でサポートするすべてのvs通貨（usd、eur、btc、ethなど）を表示します。その1つを /price の第2引数に使ってください。" },
@@ -757,7 +877,7 @@ const COMMAND_TEXT = {
     start: { short: "이 봇에 대해.", long: "봇을 소개합니다. 무엇을 선별하고, 무엇을 할 수 있으며, 어떻게 시작하는지 설명합니다." },
     help: { short: "모든 명령에 대한 완전한 튜토리얼.", long: "모든 명령에 대한 완전한 튜토리얼을 보냅니다. 명령 이름을 함께 입력하면 해당 명령 하나의 전체 세부 정보를 표시합니다." },
     check: { short: "하나의 Solana 토큰에 대한 실사 메모.", long: "하나의 Solana 토큰에 대한 완전한 메모: 가격, 시가총액, 24시간 거래량, 상위 10위 홀더, 민트 및 동결 권한, 허니팟 플래그, GT 점수, 세 문장 판단. 코인 이름은 상위 GeckoTerminal 풀에 연결되고, 컨트랙트는 고정폭으로 표시되어 탭 한 번으로 복사할 수 있습니다." },
-    language: { short: "봇 언어 변경(14개 언어).", long: "이 채팅에서 봇 언어를 변경합니다. 사용 가능한 언어: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). 인수 없이 입력하면 사용 가능한 언어 목록을 표시합니다. 이후 봇의 모든 답변이 선택한 언어로 나옵니다." },
+    language: { short: "봇 언어 변경(14개 언어).", long: "이 채팅에서 봇 언어를 변경합니다. 사용 가능한 언어: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). 인수 없이 입력하면 사용 가능한 언어 목록을 표시합니다. 목록이 나타나면 언어 이름을 답장하면 전환됩니다. 이후 봇의 모든 답변이 선택한 언어로 나옵니다." },
     price: { short: "CoinGecko ID로 하나의 코인 현재 가격.", long: "하나의 코인 현재 가격, 24시간 변동, 시가총액. CoinGecko ID(소문자 이름)를 사용하세요. 티커가 아닙니다. bitcoin이지 BTC가 아닙니다. 두 번째 인수로 다른 vs 통화를 지정할 수 있습니다(예: eur)." },
     tokenprice: { short: "컨트랙트 주소로 하나의 플랫폼에서 토큰 가격.", long: "하나의 플랫폼(solana, ethereum, binance-smart-chain, base 등)에서 컨트랙트 주소로 하나의 토큰의 현재 가격." },
     currencies: { short: "가격에 사용할 수 있는 모든 vs 통화.", long: "API가 가격에 지원하는 모든 vs 통화(usd, eur, btc, eth 등)를 나열합니다. 그 중 하나를 /price의 두 번째 인수로 사용하세요." },
@@ -809,7 +929,7 @@ const COMMAND_TEXT = {
     start: { short: "عن هذا البوت.", long: "يقدم البوت: ما الذي يفحصه، وما الذي يمكنه فعله، وكيفية البدء." },
     help: { short: "شرح كامل لكل الأوامر.", long: "يرسل شرحا كاملا لكل الأوامر. أضف اسم أمر لعرض التفاصيل الكاملة لذلك الأمر وحده." },
     check: { short: "مذكرة فحص لتوكن Solana واحد.", long: "مذكرة كاملة لتوكن Solana واحد: السعر، القيمة السوقية، حجم 24 ساعة، أكبر 10 حاملين، صلاحيتا السك والتجميد، علامة مصيدة العسل، نقاط GT، وحكم من ثلاث جمل. اسم العملة يرتبط بمجمعه الأعلى على GeckoTerminal، والعقد يظهر بخط ثابت يمكنك نسخه بنقرة." },
-    language: { short: "تغيير لغة البوت (14 لغة).", long: "يغير لغة البوت في هذه المحادثة. اللغات المتاحة: Arabic - العربية (ar)، Chinese Simplified - 中文 (zh)، English (en)، French - Français (fr)، German - Deutsch (de)، Hindi - हिन्दी (hi)، Indonesian - Bahasa Indonesia (id)، Italian - Italiano (it)، Japanese - 日本語 (ja)، Korean - 한국어 (ko)، Portuguese - Português (pt)، Russian - Русский (ru)، Spanish - Español (es)، Turkish - Türkçe (tr). بدون وسيط يعرض قائمة اللغات المتاحة. بعد ذلك تأتي كل ردود البوت باللغة المختارة." },
+    language: { short: "تغيير لغة البوت (14 لغة).", long: "يغير لغة البوت في هذه المحادثة. اللغات المتاحة: Arabic - العربية (ar)، Chinese Simplified - 中文 (zh)، English (en)، French - Français (fr)، German - Deutsch (de)، Hindi - हिन्दी (hi)، Indonesian - Bahasa Indonesia (id)، Italian - Italiano (it)، Japanese - 日本語 (ja)، Korean - 한국어 (ko)، Portuguese - Português (pt)، Russian - Русский (ru)، Spanish - Español (es)، Turkish - Türkçe (tr). بدون وسيط يعرض قائمة اللغات المتاحة. عندما تظهر القائمة، رد باسم اللغة للتبديل. بعد ذلك تأتي كل ردود البوت باللغة المختارة." },
     price: { short: "السعر الحالي لعملة واحدة بمعرف CoinGecko.", long: "السعر الحالي لعملة واحدة مع تغير 24 ساعة وقيمتها السوقية. استخدم معرف CoinGecko (اسم بأحرف صغيرة)، وليس الرمز: bitcoin وليس BTC. يمكنك إضافة وسيط ثان لعملة مقابل أخرى، مثل eur." },
     tokenprice: { short: "سعر توكن على منصة واحدة بعنوان العقد.", long: "السعر الحالي لتوكن واحد على منصة واحدة (solana، ethereum، binance-smart-chain، base وغيرها) بعنوان العقد." },
     currencies: { short: "كل عملات المقابل المتاحة للأسعار.", long: "يسرد كل عملات المقابل التي تدعمها الواجهة للأسعار (usd، eur، btc، eth وغيرها). استخدم واحدة منها كوسيط ثان في /price." },
@@ -861,7 +981,7 @@ const COMMAND_TEXT = {
     start: { short: "इस बॉट के बारे में।", long: "बॉट का परिचय देता है: यह क्या छाँटता है, क्या कर सकता है, और कैसे शुरू करें।" },
     help: { short: "सभी कमांड का पूरा ट्यूटोरियल।", long: "सभी कमांड का पूरा ट्यूटोरियल भेजता है। कमांड का नाम जोड़ें तो सिर्फ़ उस एक कमांड का पूरा विवरण दिखता है।" },
     check: { short: "एक Solana टोकन की जाँच मेमो।", long: "एक Solana टोकन की पूरी मेमो: मूल्य, मार्केट कैप, 24 घंटे का वॉल्यूम, टॉप 10 होल्डर, मिंट और फ़्रीज़ अथॉरिटी, हनीपॉट फ्लैग, GT स्कोर, और तीन वाक्यों का फैसला। कॉइन का नाम उसके टॉप GeckoTerminal पूल से लिंक होता है, और कॉन्ट्रैक्ट मोनोस्पेस में दिखता है जिसे टैप करके कॉपी किया जा सकता है।" },
-    language: { short: "बॉट की भाषा बदलें (14 भाषाएँ)।", long: "इस चैट में बॉट की भाषा बदलता है। उपलब्ध भाषाएँ: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr)। बिना आर्ग्यूमेंट के उपलब्ध भाषाओं की सूची दिखाता है। इसके बाद बॉट के सभी जवाब चुनी हुई भाषा में आते हैं।" },
+    language: { short: "बॉट की भाषा बदलें (14 भाषाएँ)।", long: "इस चैट में बॉट की भाषा बदलता है। उपलब्ध भाषाएँ: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr)। बिना आर्ग्यूमेंट के उपलब्ध भाषाओं की सूची दिखाता है। सूची दिखने के बाद, बदलने के लिए बस किसी भाषा का नाम लिखकर जवाब दें। इसके बाद बॉट के सभी जवाब चुनी हुई भाषा में आते हैं।" },
     price: { short: "CoinGecko ID से एक कॉइन का मौजूदा मूल्य।", long: "एक कॉइन का मौजूदा मूल्य, 24 घंटे का बदलाव और मार्केट कैप। CoinGecko ID (छोटे अक्षरों वाला नाम) इस्तेमाल करें, टिकर नहीं: bitcoin, BTC नहीं। दूसरे आर्ग्यूमेंट से दूसरी vs करेंसी चुन सकते हैं, जैसे eur।" },
     tokenprice: { short: "कॉन्ट्रैक्ट पते से एक प्लेटफ़ॉर्म पर टोकन मूल्य।", long: "एक प्लेटफ़ॉर्म (solana, ethereum, binance-smart-chain, base आदि) पर कॉन्ट्रैक्ट पते से एक टोकन का मौजूदा मूल्य।" },
     currencies: { short: "मूल्य के लिए सभी उपलब्ध vs करेंसी।", long: "API द्वारा मूल्य के लिए समर्थित सभी vs करेंसी (usd, eur, btc, eth आदि) की सूची देता है। इनमें से किसी एक को /price के दूसरे आर्ग्यूमेंट में इस्तेमाल करें।" },
@@ -913,7 +1033,7 @@ const COMMAND_TEXT = {
     start: { short: "Bu bot hakkında.", long: "Botu tanıtır: neyi tarar, ne yapabilir ve nasıl başlanır." },
     help: { short: "Tüm komutlar için tam eğitim.", long: "Tüm komutlar için tam bir eğitim gönderir. Komut adı eklenirse yalnızca o tek komutun tam ayrıntıları gösterilir." },
     check: { short: "Tek bir Solana tokeni için durum tespiti notu.", long: "Tek bir Solana tokeni için tam bir not: fiyat, piyasa değeri, 24 sa hacim, ilk 10 sahip, mint ve dondurma yetkisi, honeypot işareti, GT skoru ve üç cümlelik hüküm. Coin adı, GeckoTerminal üzerindeki en büyük havuzuna bağlanır ve kontrat, dokunarak kopyalanabilen monospace olarak görünür." },
-    language: { short: "Bot dilini değiştir (14 dil).", long: "Bu sohbette botun dilini değiştirir. Kullanılabilir diller: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). Argümansız kullanılırsa kullanılabilir dillerin listesini gösterir. Bundan sonra botun tüm yanıtları seçilen dilde gelir." },
+    language: { short: "Bot dilini değiştir (14 dil).", long: "Bu sohbette botun dilini değiştirir. Kullanılabilir diller: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). Argümansız kullanılırsa kullanılabilir dillerin listesini gösterir. Liste görününce değiştirmek için bir dil adı yazarak yanıt vermeniz yeterli. Bundan sonra botun tüm yanıtları seçilen dilde gelir." },
     price: { short: "CoinGecko kimliğiyle tek bir coinin güncel fiyatı.", long: "Tek bir coinin güncel fiyatı, 24 sa değişimi ve piyasa değeri. CoinGecko kimliği (küçük harfli ad) kullanın, kısaltma değil: bitcoin, BTC değil. İkinci argümanla başka bir vs para birimi seçebilirsiniz, örneğin eur." },
     tokenprice: { short: "Kontrat adresiyle tek bir platformda token fiyatı.", long: "Tek bir platformda (solana, ethereum, binance-smart-chain, base vb.) kontrat adresiyle tek bir tokenin güncel fiyatı." },
     currencies: { short: "Fiyatlar için tüm kullanılabilir vs para birimleri.", long: "API'nin fiyatlar için desteklediği tüm vs para birimlerini (usd, eur, btc, eth vb.) listeler. Bunlardan birini /price komutunun ikinci argümanı olarak kullanın." },
@@ -965,7 +1085,7 @@ const COMMAND_TEXT = {
     start: { short: "Informazioni su questo bot.", long: "Presenta il bot: cosa seleziona, cosa puo fare e come iniziare." },
     help: { short: "Tutorial completo di tutti i comandi.", long: "Invia un tutorial completo di tutti i comandi. Aggiungi il nome di un comando per vedere i dettagli completi di quel singolo comando." },
     check: { short: "Nota di due diligence per un singolo token Solana.", long: "Una nota completa per un singolo token Solana: prezzo, capitalizzazione, volume 24h, top 10 holder, autorita di mint e freeze, flag honeypot, punteggio GT e un giudizio di tre frasi. Il nome della moneta si collega alla sua pool principale su GeckoTerminal, e il contratto appare in monospace, copiabile con un tocco." },
-    language: { short: "Cambia la lingua del bot (14 lingue).", long: "Cambia la lingua del bot in questa chat. Lingue disponibili: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). Senza argomento mostra l'elenco delle lingue disponibili. Da quel momento tutte le risposte del bot sono nella lingua scelta." },
+    language: { short: "Cambia la lingua del bot (14 lingue).", long: "Cambia la lingua del bot in questa chat. Lingue disponibili: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). Senza argomento mostra l'elenco delle lingue disponibili. Quando appare l'elenco, rispondi con il nome di una lingua per cambiare. Da quel momento tutte le risposte del bot sono nella lingua scelta." },
     price: { short: "Prezzo corrente di una singola moneta con ID CoinGecko.", long: "Prezzo corrente di una singola moneta, con variazione 24h e capitalizzazione. Usa l'ID CoinGecko (nome in minuscolo), non il ticker: bitcoin, non BTC. Puoi aggiungere un secondo argomento per un'altra valuta vs, come eur." },
     tokenprice: { short: "Prezzo di un token su una piattaforma per indirizzo di contratto.", long: "Prezzo corrente di un singolo token su una singola piattaforma (solana, ethereum, binance-smart-chain, base e altre) per indirizzo di contratto." },
     currencies: { short: "Tutte le valute vs disponibili per i prezzi.", long: "Elenca tutte le valute vs supportate dall'API per i prezzi (usd, eur, btc, eth e altre). Usane una come secondo argomento di /price." },

@@ -14,7 +14,16 @@ import { config } from "./config.js";
 import { sendMessage, escapeHtml } from "./telegram.js";
 import { buildCheckMemo } from "./memo.js";
 import { handleChatText } from "./chat.js";
-import { getLanguage, t } from "./i18n.js";
+import {
+  getLanguage,
+  normalizeLanguage,
+  setLanguage,
+  isAwaitingLanguage,
+  clearAwaitingLanguage,
+  getPendingCommand,
+  clearPendingCommand,
+  t,
+} from "./i18n.js";
 import {
   findCommand,
   getCommand,
@@ -84,6 +93,47 @@ export function parseCommand(text) {
   };
 }
 
+// Language follow-up: after the bot shows the language list, the next
+// plain message is tried as a language choice first. Returns the
+// language.set reply in the NEW language when the message picks a
+// language, or null to route normally. The flag is cleared either way
+// (a choice was made, or the user moved on to something else). Commands
+// never reach this function: handleUpdate clears the flag for any slash
+// message first. With no flag set, a plain "en" routes to token search
+// exactly as before.
+export function resolveLanguageFollowUp(text, chatId) {
+  if (chatId === undefined || chatId === null) return null;
+  if (!isAwaitingLanguage(chatId)) return null;
+  clearAwaitingLanguage(chatId);
+  const next = normalizeLanguage(text);
+  if (!next) return null;
+  setLanguage(chatId, next);
+  return t("language.set", next);
+}
+
+// Pending command: after a command replies with its usage, the next
+// plain message supplies the missing argument. One-shot: the flag is
+// cleared before dispatch, and the dispatch carries followUp: true so a
+// second usage reply does not re-set it. Returns the reply text, or
+// null when no command is pending (or the name is unknown).
+export async function resolvePendingCommand(text, chatId, ctx) {
+  if (chatId === undefined || chatId === null) return null;
+  const name = getPendingCommand(chatId);
+  if (!name) return null;
+  clearPendingCommand(chatId);
+  if (!findCommand(name)) return null;
+  const args = String(text ?? "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (args.length === 0) return null;
+  return dispatchCommand(name, args, {
+    ...(ctx ?? {}),
+    chatId,
+    followUp: true,
+  });
+}
+
 export async function handleUpdate(update) {
   const message = update?.message;
   if (!message?.text) return;
@@ -94,10 +144,30 @@ export async function handleUpdate(update) {
   const ctx = { lang, chatId };
   const botToken = config.telegramBotToken;
   const parsed = parseCommand(message.text);
+  if (parsed) {
+    // Any slash message ends a pending language choice and a pending
+    // command argument: the user moved on to a command instead.
+    clearAwaitingLanguage(chatId);
+    clearPendingCommand(chatId);
+  }
   if (!parsed) {
-    // Free-text chat: address, token name, rising tokens, or open chat.
+    // Free-text chat: first try the pending language choice (the bot
+    // just showed the list and the user answered with a language
+    // name), then a pending command argument (the bot just showed a
+    // usage and the user answered with the argument), otherwise
+    // address, token name, rising tokens, or open chat.
+    const followUp = resolveLanguageFollowUp(message.text, chatId);
+    if (followUp !== null) {
+      await sendMessage({ botToken, chatId, text: followUp });
+      return;
+    }
+    const pending = await resolvePendingCommand(message.text, chatId, ctx);
+    if (pending !== null) {
+      await sendMessage({ botToken, chatId, text: pending });
+      return;
+    }
     try {
-      const reply = await handleChatText(message.text, lang);
+      const reply = await handleChatText(message.text, lang, chatId);
       await sendMessage({ botToken, chatId, text: reply });
     } catch (error) {
       await sendMessage({
@@ -163,7 +233,7 @@ export async function handleUpdate(update) {
       text: t("check.checking", lang, { address }),
     });
     try {
-      const memo = await buildCheckMemo(address, lang);
+      const memo = await buildCheckMemo(address, lang, { chatId });
       await sendMessage({ botToken, chatId, text: memo });
     } catch (error) {
       await sendMessage({

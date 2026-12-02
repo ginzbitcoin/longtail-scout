@@ -13,7 +13,7 @@ import {
 import { writeVerdict } from "./upstage.js";
 import { escapeHtml } from "./telegram.js";
 import { fmtPct, fmtPrice, fmtScore, fmtUsd, round1, roundSig3, roundUsd } from "./format.js";
-import { t } from "./i18n.js";
+import { t, setLastToken } from "./i18n.js";
 
 // One line per fact, each with its own symbol, so the memo reads as a
 // checklist instead of one dense paragraph. The contract sits in <code>:
@@ -70,7 +70,7 @@ export function formatMemo(data, memo, lang = "en") {
   return lines.join("\n");
 }
 
-export async function buildCheckMemo(address, lang = "en") {
+export async function buildCheckMemo(address, lang = "en", opts = {}) {
   const info = await getTokenInfo(address);
   const attributes = info?.data?.attributes ?? {};
   // Top pool from the include=top_pools relationship: "solana_<pool>".
@@ -109,6 +109,16 @@ export async function buildCheckMemo(address, lang = "en") {
     gt_score: round1(flags.gtScore),
     developer_holding_pct: round1(flags.developerHoldingPercentage),
   };
+
+  // The user is now looking at this token: remember it for follow-up
+  // questions ("is it safe?"), when the caller knows the chat.
+  if (opts.chatId !== undefined && opts.chatId !== null) {
+    setLastToken(opts.chatId, {
+      address,
+      symbol: data.symbol,
+      name: data.name,
+    });
+  }
 
   let memo = "";
   if (config.upstageApiKey) {

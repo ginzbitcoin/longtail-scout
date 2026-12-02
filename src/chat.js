@@ -16,12 +16,18 @@
 // Data answers always come from a live CoinGecko call first; the model
 // never invents figures. The bot never gives buy advice or price
 // predictions.
-import { megafilterPools, searchPools } from "./coingecko.js";
+import {
+  megafilterPools,
+  searchPools,
+  getTokenInfo,
+  getTokenMetadata,
+  securityFlags,
+} from "./coingecko.js";
 import { buildCheckMemo } from "./memo.js";
 import { chatReply } from "./upstage.js";
 import { coinCard, joinCards } from "./cards.js";
 import { escapeHtml } from "./telegram.js";
-import { t, languageName } from "./i18n.js";
+import { t, languageName, getLastToken } from "./i18n.js";
 
 const ADDRESS_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const GAINERS_RE =
@@ -126,7 +132,7 @@ export async function topGainersAnswer(lang = "en") {
   ].join("\n");
 }
 
-async function searchTokenAnswer(query, lang = "en") {
+async function searchTokenAnswer(query, lang = "en", chatId = null) {
   const payload = await searchPools(query);
   const pools = payload?.data ?? [];
   if (pools.length === 0) {
@@ -144,7 +150,81 @@ async function searchTokenAnswer(query, lang = "en") {
       lang,
     );
   }
-  return buildCheckMemo(address, lang);
+  return buildCheckMemo(address, lang, { chatId });
+}
+
+// System prompt for free chat, with the last-token context when the
+// user has just seen a memo for a token: a follow-up question ("is it
+// safe?") is about THAT token. The prompt names the token and its
+// contract, plus live figures fetched just now, so the model answers
+// about the right token and never invents another one or its figures.
+// Without a last token, the prompt is the plain template. A failed
+// figures fetch still leaves the name and address, with an instruction
+// to say a figure is missing instead of inventing one.
+function usdFigure(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return `$${Math.round(n).toLocaleString("en-US")}`;
+}
+
+function pctFigure(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return `${Math.round(n * 10) / 10}%`;
+}
+
+function priceFigure(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return n >= 1 ? `$${n.toFixed(2)}` : `$${n.toPrecision(3)}`;
+}
+
+function authorityFigure(live) {
+  if (live === true) return "on";
+  if (live === false) return "off";
+  return null;
+}
+
+export async function chatSystemPrompt(lang = "en", chatId = null) {
+  const base = t("chat.system", lang, { language: languageName(lang) });
+  const last =
+    chatId !== undefined && chatId !== null ? getLastToken(chatId) : null;
+  if (!last) return base;
+  const figures = [];
+  try {
+    const [info, meta] = await Promise.all([
+      getTokenInfo(last.address).catch(() => null),
+      getTokenMetadata(last.address).catch(() => null),
+    ]);
+    const attr = info?.data?.attributes ?? {};
+    const flags = securityFlags(meta);
+    const price = priceFigure(attr.price_usd ?? attr.base_token_price_usd);
+    if (price) figures.push(`price ${price}`);
+    const mc = usdFigure(attr.market_cap_usd);
+    if (mc) figures.push(`market cap ${mc}`);
+    const vol = usdFigure(attr.volume_usd?.h24);
+    if (vol) figures.push(`24h volume ${vol}`);
+    const change = pctFigure(attr.price_change_percentage?.h24);
+    if (change) figures.push(`24h change ${change}`);
+    const top10 = pctFigure(flags.distributionTop10);
+    if (top10) figures.push(`top-10 holders ${top10}`);
+    const mint = authorityFigure(flags.mintAuthorityLive);
+    if (mint) figures.push(`mint authority ${mint}`);
+    const freeze = authorityFigure(flags.freezeAuthorityLive);
+    if (freeze) figures.push(`freeze authority ${freeze}`);
+    if (flags.isHoneypot === true) figures.push("honeypot yes");
+    else if (flags.isHoneypot === false) figures.push("honeypot no");
+    else figures.push("honeypot unknown");
+    const gt = Number(flags.gtScore);
+    if (Number.isFinite(gt)) figures.push(`GT score ${Math.round(gt * 10) / 10}`);
+  } catch {
+    // Figures stay empty; the name and address below still apply.
+  }
+  const about = `The user is currently looking at ${last.name} (${last.symbol}), a Solana token, contract address ${last.address}. If the question is about "it", "this token", safety, holders, or price, answer about THIS token.`;
+  if (figures.length === 0) {
+    return `${base}\n\n${about} You do not have its current figures in this prompt; if the question needs a figure, say so instead of inventing one.`;
+  }
+  return `${base}\n\n${about} Current CoinGecko data, live: ${figures.join(", ")}. Use only these figures; if a figure is missing here, say you do not have it.`;
 }
 
 // Pointer appended to free-text chat answers (Upstage fallback only,
@@ -157,7 +237,7 @@ export function withHelpPointer(reply, lang = "en") {
   return `${text}\n\n${t("help.pointer", lang)}`;
 }
 
-export async function handleChatText(text, lang = "en") {
+export async function handleChatText(text, lang = "en", chatId = null) {
   const trimmed = (text ?? "").trim();
   if (!trimmed) {
     return t("chat.empty", lang);
@@ -167,17 +247,17 @@ export async function handleChatText(text, lang = "en") {
     const address = trimmed
       .split(/\s+/)
       .find((word) => ADDRESS_RE.test(word));
-    return buildCheckMemo(address, lang);
+    return buildCheckMemo(address, lang, { chatId });
   }
   if (route === "gainers") return topGainersAnswer(lang);
-  if (route === "token") return searchTokenAnswer(trimmed, lang);
+  if (route === "token") return searchTokenAnswer(trimmed, lang, chatId);
   // Model text is plain prose: escape it, or one stray "<" breaks the
   // whole send under parse_mode HTML. The /help pointer is appended
   // before escaping.
   return escapeHtml(
     withHelpPointer(
       await chatReply({
-        system: t("chat.system", lang, { language: languageName(lang) }),
+        system: await chatSystemPrompt(lang, chatId),
         user: trimmed,
       }),
       lang,
