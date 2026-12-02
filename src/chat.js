@@ -6,9 +6,11 @@
 //    in any language) -> the command's explanation with usage and
 //    example, straight from the COMMANDS table, never the model.
 // 3. a rising/gainers question -> the top gainers list (cards, no verdict).
-// 4. a single token name or symbol -> pool search, then the memo on the
+// 4. a newest-pools question ("terbaru", "newest", "latest" plus a
+//    pool/list word, in any language) -> the /newpools list, full memos.
+// 5. a single token name or symbol -> pool search, then the memo on the
 //    top hit (the memo header names the token actually checked).
-// 5. anything else -> the LLM answers in plain words from a system prompt
+// 6. anything else -> the LLM answers in plain words from a system prompt
 //    that states what the bot can and cannot do.
 // The token-name route is deliberately narrow: a real token name is
 // short (at most 2 words, at most 20 characters), has no question mark
@@ -35,6 +37,7 @@ import { t, languageName, getLastToken, commandText } from "./i18n.js";
 import {
   getCommand,
   helpForCommand,
+  dispatchCommand,
   COMMANDS,
 } from "./commands.js";
 
@@ -52,8 +55,85 @@ export function findAddress(text) {
   }
   return null;
 }
-const GAINERS_RE =
-  /\b(naik|rising|riser|risers|gainer|gainers|pump|moon|top|trending|best|hot)\b/i;
+// Rising words in all 14 supported languages, token-based like the
+// question words below: \b only works for ASCII word characters, so it
+// fails on accented words, Cyrillic, Arabic, Devanagari, and Hangul.
+// Chinese and Japanese have no spaces, so their rising words are
+// matched as substrings instead.
+const GAINER_WORDS = new Set([
+  // English + Indonesian (the original regex words)
+  "naik", "rising", "riser", "risers", "gainer", "gainers", "pump", "moon",
+  "top", "trending", "best", "hot",
+  // Spanish
+  "subiendo", "sube", "suben", "alza",
+  // French
+  "hausse", "hausses", "montent", "monte",
+  // German
+  "steigend", "steigen", "steigt", "gestiegen",
+  // Portuguese
+  "subindo", "sobe", "sobem", "alta",
+  // Russian
+  "растущие", "растущий", "растут", "растет", "растёт",
+  // Korean
+  "상승", "오르는", "오른",
+  // Arabic
+  "ترتفع", "صاعدة", "صاعد",
+  // Hindi
+  "बढ़", "बढ़ते",
+  // Turkish
+  "yükselen", "yükseliyor", "yükselişte",
+  // Italian
+  "rialzo", "salita",
+]);
+const GAINER_SUBSTRINGS_CJK = ["上涨", "上升", "上昇"];
+
+// Newest words in all 14 supported languages. "Newest" alone never
+// routes anywhere: isNewPoolsRequest also needs a pool/list word, so
+// "news terbaru" and "the latest news" stay chat, while "daftar pool
+// terbaru" and "newest Solana pools" run /newpools. Turkish "son"
+// is deliberately absent: Spanish "son" (they are) would misfire on
+// "what are pools?".
+const NEWEST_WORDS = new Set([
+  // English
+  "newest", "latest", "new",
+  // Indonesian
+  "terbaru", "baru",
+  // Spanish
+  "recientes", "reciente", "nuevos", "nuevo", "nueva", "nuevas",
+  "último", "últimos", "última", "últimas",
+  // French
+  "récents", "récent", "récente", "récentes", "nouveaux", "nouveau",
+  "nouvelle", "nouvelles", "derniers", "dernier", "dernière", "dernières",
+  // German
+  "neueste", "neuesten", "neuester", "neuestes", "neu",
+  // Portuguese
+  "recentes", "recente", "novos", "novo", "nova", "novas",
+  "últimos", "último", "última", "últimas",
+  // Russian
+  "новые", "новый", "новая", "новое", "новых", "последние", "последний",
+  "последняя", "свежие", "свежий",
+  // Korean
+  "최신", "새로운",
+  // Arabic
+  "الأحدث", "أحدث", "جديد", "جديدة", "جدد",
+  // Hindi
+  "नवीनतम", "नए", "नया", "नई",
+  // Turkish
+  "yeni",
+  // Italian
+  "recenti", "recente", "nuovi", "nuovo", "nuova", "nuove",
+  "ultimi", "ultimo", "ultima", "ultime",
+]);
+const NEWEST_SUBSTRINGS_CJK = ["最新", "新しい"];
+
+// Pool/list words in all 14 supported languages. Chinese and Japanese
+// have no spaces, so their pool words are matched as substrings.
+const POOL_WORDS = new Set([
+  "pool", "pools", "daftar", "list", "lists", "liste", "listes", "lista",
+  "listas", "пул", "пулы", "풀", "مجمع", "مجمعات", "पूल", "havuz",
+  "havuzlar",
+]);
+const POOL_SUBSTRINGS_CJK = ["池", "プール"];
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _-]{1,30}$/;
 // Question words in all 14 supported languages: any of these (or a
 // question mark) means the text is a question or a request, not a token
@@ -142,8 +222,35 @@ export function findMentionedCommand(text) {
   return m ? m[1].toLowerCase() : null;
 }
 
+// Shared matcher for the token-based word sets above: a word matches
+// as a whole token, a CJK word as a substring of the whole text.
+function hasListWord(text, words, substrings) {
+  const lower = String(text ?? "").toLowerCase();
+  const tokens = lower.split(TOKEN_SPLIT_RE).filter(Boolean);
+  if (tokens.some((tok) => words.has(tok))) return true;
+  return substrings.some((s) => lower.includes(s));
+}
+
+// Rising-pool intent: any rising word, in any language. Exported for
+// tests.
+export function isGainersRequest(text) {
+  return hasListWord(text, GAINER_WORDS, GAINER_SUBSTRINGS_CJK);
+}
+
+// Newest-pool intent: a newest word AND a pool/list word, in any
+// language. Either half alone is not enough. Exported for tests.
+export function isNewPoolsRequest(text) {
+  return (
+    hasListWord(text, NEWEST_WORDS, NEWEST_SUBSTRINGS_CJK) &&
+    hasListWord(text, POOL_WORDS, POOL_SUBSTRINGS_CJK)
+  );
+}
+
 // Routing decision, exported for tests: "address" | "command" |
-// "gainers" | "token" | "chat". No network calls here.
+// "gainers" | "newpools" | "token" | "chat". No network calls here.
+// Order matters: a message with both a rising word and a newest word
+// ("pool terbaru yang paling naik") runs the gainers list; a newest
+// word without a rising word runs /newpools.
 export function routeChatText(text) {
   const trimmed = (text ?? "").trim();
   if (!trimmed) return "chat";
@@ -153,7 +260,8 @@ export function routeChatText(text) {
   if (findMentionedCommand(trimmed) && hasQuestionIntent(trimmed)) {
     return "command";
   }
-  if (GAINERS_RE.test(trimmed)) return "gainers";
+  if (isGainersRequest(trimmed)) return "gainers";
+  if (isNewPoolsRequest(trimmed)) return "newpools";
   if (looksLikeTokenName(trimmed)) return "token";
   return "chat";
 }
@@ -507,6 +615,9 @@ export async function handleChatText(text, lang = "en", chatId = null) {
     return commandQuestionAnswer(findMentionedCommand(trimmed), trimmed, lang);
   }
   if (route === "gainers") return topGainersAnswer(lang);
+  // The /newpools handler returns packed message parts (an array),
+  // exactly like the slash command: bot.js sends each part in order.
+  if (route === "newpools") return dispatchCommand("newpools", [], { lang });
   if (route === "token") return searchTokenAnswer(trimmed, lang, chatId);
   // Model text is plain prose: escape it, or one stray "<" breaks the
   // whole send under parse_mode HTML. The /help pointer is appended
