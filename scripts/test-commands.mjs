@@ -23,7 +23,7 @@ import {
   resolveLanguageFollowUp,
   resolvePendingCommand,
 } from "../src/bot.js";
-import { withHelpPointer, routeChatText, chatSystemPrompt } from "../src/chat.js";
+import { withHelpPointer, routeChatText, chatSystemPrompt, isAboutLastToken } from "../src/chat.js";
 import {
   t,
   normalizeLanguage,
@@ -528,7 +528,7 @@ setLastToken(TEST_CHAT_ID, {
   symbol: "AAA",
   name: "Alpha Token",
 });
-const tokenPrompt = await chatSystemPrompt("en", TEST_CHAT_ID);
+const tokenPrompt = await chatSystemPrompt("en", TEST_CHAT_ID, "is it safe?");
 check(
   "chat prompt with last token names it",
   tokenPrompt.includes(ADDR_A) &&
@@ -537,6 +537,38 @@ check(
     tokenPrompt.includes("GT score 75.5") &&
     tokenPrompt.includes("top-10 holders 12.3%"),
   tokenPrompt.slice(tokenPrompt.indexOf("The user is currently")),
+);
+// The relevance gate: a general question with a last token stored
+// gets the plain prompt, so the model never volunteers that token;
+// a follow-up about the token keeps it. Pure gate checks first.
+const LAST_A = { address: ADDR_A, symbol: "AAA", name: "Alpha Token" };
+check("gate: general question closed", !isAboutLastToken("the purpose?", LAST_A));
+check("gate: what can you do closed", !isAboutLastToken("what can you do?", LAST_A));
+check("gate: pronoun alone closed", !isAboutLastToken("what about it?", LAST_A));
+check("gate: pronoun plus safety opens", isAboutLastToken("is it safe?", LAST_A));
+check("gate: pronoun plus price opens", isAboutLastToken("what is its price?", LAST_A));
+check("gate: pronoun plus holders opens", isAboutLastToken("who are the top holders of this token?", LAST_A));
+check("gate: symbol opens", isAboutLastToken("what is AAA?", LAST_A));
+check("gate: name opens", isAboutLastToken("tell me about Alpha Token", LAST_A));
+check("gate: address opens", isAboutLastToken(`is ${ADDR_A} a honeypot?`, LAST_A));
+check("gate: no last token closed", !isAboutLastToken("is it safe?", null));
+check("gate: word boundary, DAVIDA does not trip VIDA", !isAboutLastToken("check davida", { address: ADDR_A, symbol: "VIDA", name: "VIDA" }));
+const generalPrompt = await chatSystemPrompt("en", TEST_CHAT_ID, "the purpose?");
+check(
+  "chat prompt gate: general question hides last token",
+  generalPrompt === t("chat.system", "en", { language: "English" }) &&
+    !generalPrompt.includes(ADDR_A) &&
+    !generalPrompt.includes("Alpha Token"),
+  generalPrompt.slice(0, 120),
+);
+const namedPrompt = await chatSystemPrompt(
+  "en",
+  TEST_CHAT_ID,
+  "what is the price of AAA?",
+);
+check(
+  "chat prompt gate: naming the symbol opens the gate",
+  namedPrompt.includes(ADDR_A) && namedPrompt.includes("Alpha Token"),
 );
 clearLastToken(TEST_CHAT_ID);
 // (a) After a token memo for A, "is it safe?" is answered about A:
