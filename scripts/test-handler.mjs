@@ -1,5 +1,5 @@
 // Live handler test: feeds fake updates through handleUpdate, using the
-// real CoinGecko, Upstage, and Telegram APIs.
+// real CoinGecko, LLM, and Telegram APIs.
 // Usage: node scripts/test-handler.mjs <solana-token-address>
 // Sends the real /check memo to TELEGRAM_CHAT_ID (the user's chat).
 // First runs pure parseCommand checks (no network).
