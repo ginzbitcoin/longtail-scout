@@ -16,6 +16,8 @@
     "test:handler": "node scripts/test-handler.mjs",
     "test:chat": "node scripts/test-chat.mjs",
     "test:commands": "node scripts/test-commands.mjs",
+    "test:command-questions": "node scripts/test-command-questions.mjs",
+    "test:audit": "node scripts/test-audit-commands.mjs",
     "test:commands-live": "node scripts/test-commands-live.mjs",
     "test:telegram-retry": "node scripts/test-telegram-retry.mjs",
     "register:commands": "node scripts/register-commands.mjs",

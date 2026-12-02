@@ -684,6 +684,22 @@ const routeCases = [
   ["show me the top rising tokens", "gainers"],
   ["4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump", "address"],
   ["", "chat"],
+  // 10b. Command questions route to "command", never to the LLM:
+  // the two screenshot cases (Indonesian), the English follow-up,
+  // and one more language each (French, Japanese). A slash mention
+  // without question intent stays chat, and an address still wins.
+  ["command atau slash /megafilter itu untuk apa?", "command"],
+  ["kalau /wallet untuk apa?", "command"],
+  ["so what is /megafilter", "command"],
+  ["what is /check for?", "command"],
+  ["à quoi sert /check ?", "command"],
+  ["/check とは何ですか", "command"],
+  ["use /check for this token", "chat"],
+  ["what is a wallet?", "chat"],
+  [
+    "what is /check for 4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump?",
+    "address",
+  ],
 ];
 for (const [text, expected] of routeCases) {
   check(

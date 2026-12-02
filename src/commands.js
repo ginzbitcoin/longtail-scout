@@ -63,6 +63,7 @@ import {
 import { fmtUsd, fmtPrice, fmtPct, fmtScore } from "./format.js";
 import { escapeHtml, COINGECKO_FOOTER } from "./telegram.js";
 import { coinCard, joinCards } from "./cards.js";
+import { buildCheckMemo } from "./memo.js";
 import { topGainersAnswer } from "./chat.js";
 import {
   t,
@@ -349,7 +350,10 @@ async function cmdTickers(args, cmd, ctx) {
     return t("tickers.none", lang, { id });
   }
   const lines = [t("tickers.header", lang, { name: payload.name ?? id })];
-  for (const [i, tick] of tickers.entries()) {
+  // The tickers endpoint returns 100 rows despite per_page=5: without
+  // this slice the reply is ~5k characters and Telegram rejects it.
+  // Top 5 only, as the call intended.
+  for (const [i, tick] of tickers.slice(0, 5).entries()) {
     const volume = tick.converted_volume?.usd ?? tick.volume ?? null;
     lines.push(
       `${i + 1}. ${escapeHtml(tick.base)}/${escapeHtml(tick.target)} ${t("label.on", lang)} ${escapeHtml(tick.market?.name ?? "unknown")} - ${t("label.last", lang)} ${fmtPrice(tick.last, lang)} · vol ${fmtCompact(volume, lang)}`,
@@ -538,8 +542,11 @@ async function cmdCategories(args, cmd, ctx) {
   if (!Array.isArray(list) || list.length === 0) {
     return t("categories.none", lang);
   }
+  // The /coins/categories endpoint ignores per_page and returns every
+  // category (~780): without this slice the reply is ~56k characters
+  // and Telegram rejects it. Top 10 only, as the call intended.
   const lines = [t("categories.header", lang)];
-  for (const [i, c] of list.entries()) {
+  for (const [i, c] of list.slice(0, 10).entries()) {
     // top_3_coins holds image URLs, not names; the ids are the names.
     const top = (c.top_3_coins_id ?? []).slice(0, 3).join(", ");
     lines.push(
@@ -667,7 +674,10 @@ async function cmdExchangeTickers(args, cmd, ctx) {
     return t("tickers.none", lang, { id });
   }
   const lines = [t("exchangetickers.header", lang, { name: payload.name ?? id })];
-  for (const [i, tick] of tickers.entries()) {
+  // The tickers endpoint returns 100 rows despite per_page=5: without
+  // this slice the reply is ~4k characters and Telegram rejects it.
+  // Top 5 only, as the call intended.
+  for (const [i, tick] of tickers.slice(0, 5).entries()) {
     lines.push(
       `${i + 1}. ${escapeHtml(tick.base)}/${escapeHtml(tick.target)} - ${t("label.last", lang)} ${fmtPrice(tick.last, lang)} · vol ${fmtCompact(tick.converted_volume?.usd ?? tick.volume ?? null, lang)}`,
     );
@@ -1009,15 +1019,33 @@ async function cmdTokenTrades(args, cmd, ctx) {
   return tradeLines(trades, t("tokentrades.header", lang, { address }), lang);
 }
 
+// /newpools renders every pool as a full due-diligence memo, the same
+// template as /check (contract, price, market cap, 24h volume, top-10
+// holders, mint and freeze authority, honeypot flag, GT score, and a
+// 3-sentence verdict), not a short card. One buildCheckMemo per pool,
+// run concurrently so the reply takes one memo's time, not five. A pool
+// whose memo cannot be built (brand-new token, unreadable metadata)
+// falls back to its short card, so it still shows up. No chatId is
+// passed: a list must not overwrite the last-token follow-up context.
+// Returns the packed messages (header + memos, each under the limit),
+// which bot.js sends one by one.
 async function cmdNewPools(args, cmd, ctx) {
   const lang = langOf(ctx);
   const payload = await getOnchainNewPools("solana", { include: "base_token" });
-  return poolsToCards(
-    payload?.data ?? [],
-    t("newpools.header", lang),
-    t("newpools.none", lang),
-    lang,
+  const pools = (payload?.data ?? []).slice(0, 5);
+  if (pools.length === 0) return [t("newpools.none", lang), "", FOOTER].join("\n");
+  const memos = await Promise.all(
+    pools.map(async (pool) => {
+      const item = poolToItem(pool);
+      if (!item.tokenAddress) return coinCard(item, lang);
+      try {
+        return await buildCheckMemo(item.tokenAddress, lang);
+      } catch {
+        return coinCard(item, lang);
+      }
+    }),
   );
+  return packMessages([t("newpools.header", lang), ...memos]);
 }
 
 async function cmdTrendingPools(args, cmd, ctx) {
@@ -1239,7 +1267,7 @@ export const COMMANDS = [
     short: "Due-diligence memo for one Solana token.",
     long: "A full memo for one Solana token: price, market cap, 24h volume, top-10 holders, mint and freeze authority, honeypot flag, GT score, and a 3-sentence verdict. The coin name links to its top GeckoTerminal pool and the contract renders monospace so it can be tapped to copy.",
     usage: "/check <solana-token-address>",
-    example: "/check 4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump",
+    example: "/check So11111111111111111111111111111111111111112",
     endpoint: "/onchain/networks/solana/tokens/{address}/info + /top_holders + /search/pools (memo)",
     handler: null,
   },
@@ -1530,7 +1558,7 @@ export const COMMANDS = [
     long: "Live onchain prices for up to 5 token addresses on one network, each with market cap. Separate addresses with commas, no spaces.",
     usage: "/ontokenprice <network> <address,...>",
     example:
-      "/ontokenprice solana 4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump,EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "/ontokenprice solana So11111111111111111111111111111111111111112,EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
     endpoint: "/onchain/networks/{network}/tokens/multi",
     handler: cmdOnTokenPrice,
   },
@@ -1540,7 +1568,7 @@ export const COMMANDS = [
     short: "Onchain data for one token.",
     long: "Onchain data for one token: price, market cap, FDV, 24h volume and change, plus a link to its top GeckoTerminal pool. Network defaults to solana.",
     usage: "/ontoken <address> [network]",
-    example: "/ontoken 4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump",
+    example: "/ontoken So11111111111111111111111111111111111111112",
     endpoint: "/onchain/networks/{network}/tokens/{address}",
     handler: cmdOnToken,
   },
@@ -1550,7 +1578,7 @@ export const COMMANDS = [
     short: "Security flags for one Solana token.",
     long: "Security flags for one Solana token: mint and freeze authority, honeypot flag, GT score, developer holding, and top-10 holder share. The same security rows as in /check.",
     usage: "/tokeninfo <address>",
-    example: "/tokeninfo 4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump",
+    example: "/tokeninfo So11111111111111111111111111111111111111112",
     endpoint: "/onchain/networks/solana/tokens/{address}/info",
     handler: cmdTokenInfo,
   },
@@ -1560,7 +1588,7 @@ export const COMMANDS = [
     short: "Top 5 holders of one Solana token.",
     long: "The top 5 holders of one Solana token with their shares, plus the total top-10 share. Holder data can lag for tokens created minutes ago.",
     usage: "/holders <address>",
-    example: "/holders 4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump",
+    example: "/holders So11111111111111111111111111111111111111112",
     endpoint: "/onchain/networks/solana/tokens/{address}/top_holders",
     handler: cmdHolders,
   },
@@ -1570,7 +1598,7 @@ export const COMMANDS = [
     short: "Top 5 traders of one Solana token.",
     long: "The top 5 traders of one Solana token by volume, with trade counts when available.",
     usage: "/toptraders <address>",
-    example: "/toptraders 4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump",
+    example: "/toptraders So11111111111111111111111111111111111111112",
     endpoint: "/onchain/networks/solana/tokens/{address}/top_traders",
     handler: cmdTopTraders,
   },
@@ -1610,7 +1638,7 @@ export const COMMANDS = [
     short: "Last 5 trades for one Solana token.",
     long: "The last 5 trades for one Solana token across its pools: buy or sell, volume in USD, and how long ago.",
     usage: "/tokentrades <address>",
-    example: "/tokentrades 4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump",
+    example: "/tokentrades So11111111111111111111111111111111111111112",
     endpoint: "/onchain/networks/solana/tokens/{address}/trades",
     handler: cmdTokenTrades,
   },
@@ -1618,7 +1646,7 @@ export const COMMANDS = [
     name: "newpools",
     group: "Onchain (Solana)",
     short: "5 newest Solana pools.",
-    long: "The 5 newest Solana pools as coin cards: contract, price, 24h change, market cap, liquidity, and pool link.",
+    long: "The 5 newest Solana pools, each as a full due-diligence memo: contract, price, market cap, 24h volume, top-10 holders, mint and freeze authority, honeypot flag, GT score, and a 3-sentence verdict.",
     usage: "/newpools",
     example: "/newpools",
     endpoint: "/onchain/networks/solana/new_pools",
@@ -1660,7 +1688,7 @@ export const COMMANDS = [
     short: "Search Solana pools by name or symbol.",
     long: "Searches Solana pools by token name or symbol and shows the top 5 as coin cards.",
     usage: "/searchpools <query>",
-    example: "/searchpools VIDA",
+    example: "/searchpools SOL",
     endpoint: "/onchain/search/pools",
     handler: cmdSearchPools,
   },

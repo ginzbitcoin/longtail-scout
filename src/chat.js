@@ -2,10 +2,13 @@
 // No slash needed: the user writes in plain words and the bot answers
 // from live CoinGecko data. Routing is by cheap checks, in this order:
 // 1. a base58 Solana token address anywhere in the text -> the /check memo.
-// 2. a rising/gainers question -> the top gainers list (cards, no verdict).
-// 3. a single token name or symbol -> pool search, then the memo on the
+// 2. a question about a slash command ("/<word>" plus question intent,
+//    in any language) -> the command's explanation with usage and
+//    example, straight from the COMMANDS table, never the model.
+// 3. a rising/gainers question -> the top gainers list (cards, no verdict).
+// 4. a single token name or symbol -> pool search, then the memo on the
 //    top hit (the memo header names the token actually checked).
-// 4. anything else -> the LLM answers in plain words from a system prompt
+// 5. anything else -> the LLM answers in plain words from a system prompt
 //    that states what the bot can and cannot do.
 // The token-name route is deliberately narrow: a real token name is
 // short (at most 2 words, at most 20 characters), has no question mark
@@ -28,33 +31,127 @@ import { buildCheckMemo } from "./memo.js";
 import { chatReply } from "./llm.js";
 import { coinCard, joinCards } from "./cards.js";
 import { escapeHtml, COINGECKO_FOOTER } from "./telegram.js";
-import { t, languageName, getLastToken } from "./i18n.js";
+import { t, languageName, getLastToken, commandText } from "./i18n.js";
+import {
+  getCommand,
+  helpForCommand,
+  COMMANDS,
+} from "./commands.js";
 
 const ADDRESS_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+// A base58 Solana address inside a free-text token: trailing
+// punctuation (a "?" at the end of a question, a comma, a period) is
+// stripped before testing, so "what is /check for <address>?" still
+// routes to the address memo. Exported for tests.
+export function findAddress(text) {
+  const words = String(text ?? "").trim().split(/\s+/);
+  for (const word of words) {
+    const clean = word.replace(/[^1-9A-HJ-NP-Za-km-z]+$/g, "");
+    if (ADDRESS_RE.test(clean)) return clean;
+  }
+  return null;
+}
 const GAINERS_RE =
   /\b(naik|rising|riser|risers|gainer|gainers|pump|moon|top|trending|best|hot)\b/i;
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _-]{1,30}$/;
-// Question words, English and Indonesian: any of these means the text
-// is a question or a request, not a token name.
-const QUESTION_WORD_RE =
-  /\b(what|who|whose|whom|how|why|when|where|which|can|could|should|would|is|are|was|were|do|does|did|tell|show|give|help|apa|siapa|bagaimana|gimana|kenapa|mengapa|kapan|dimana|yang|bisa|dapat|boleh|apalagi|apakah|tolong|coba|jelaskan|beri|berikan|kasih|mau|minta)\b/i;
+// Question words in all 14 supported languages: any of these (or a
+// question mark) means the text is a question or a request, not a token
+// name. Token-based matching, not a \b regex: \b only works for ASCII
+// word characters, so it fails on accented words (qué), Cyrillic,
+// Arabic, Devanagari, and Hangul. Tokens are split on whitespace and
+// punctuation; Chinese and Japanese have no spaces, so their question
+// words are matched as substrings instead. Multi-word phrases
+// ("est-ce", "por que") are matched as substrings of the whole text.
+const QUESTION_WORDS = new Set([
+  // English
+  "what", "who", "whose", "whom", "how", "why", "when", "where", "which",
+  "can", "could", "should", "would", "is", "are", "was", "were", "do",
+  "does", "did", "tell", "show", "give", "help",
+  // Indonesian
+  "apa", "siapa", "bagaimana", "gimana", "kenapa", "mengapa", "kapan",
+  "dimana", "yang", "bisa", "dapat", "boleh", "apalagi", "apakah", "tolong",
+  "coba", "jelaskan", "beri", "berikan", "kasih", "mau", "minta",
+  // Spanish
+  "qué", "cuál", "cuáles", "cómo", "cuándo", "dónde", "dime", "explica",
+  // French
+  "quoi", "comment", "pourquoi", "quand", "où", "quel", "quelle", "quels",
+  "quelles", "explique",
+  // German
+  "was", "wie", "warum", "wieso", "wann", "wo", "welcher", "welche",
+  "welches", "wozu", "woher", "erklär", "erkläre", "sag", "zeig",
+  // Portuguese
+  "qual", "quais", "como", "quando", "onde", "porquê", "explique", "diga",
+  "mostre",
+  // Italian
+  "cosa", "come", "perché", "quando", "dove", "quale", "quali", "dimmi",
+  "spiega",
+  // Turkish
+  "ne", "nedir", "neden", "nasıl", "hangi", "nerede", "söyle", "anlat",
+  "açıkla",
+  // Russian
+  "что", "почему", "зачем", "как", "когда", "где", "какой", "какая",
+  "какое", "какие", "расскажи", "объясни", "покажи", "скажи",
+  // Arabic
+  "ماذا", "لماذا", "كيف", "متى", "أين", "ما", "هل", "اشرح", "قل", "أخبرني",
+  // Hindi
+  "क्या", "क्यों", "कैसे", "कब", "कहाँ", "कौन", "बताओ", "समझाओ",
+  // Korean
+  "뭐", "무엇", "왜", "어떻게", "언제", "어디", "어느", "알려줘", "설명해줘",
+]);
+const QUESTION_PHRASES = [
+  "est-ce", "qu'est-ce", "dis-moi", "por que", "para que", "o que",
+  "ne zaman", "cos'è", "c'est",
+];
+const QUESTION_SUBSTRINGS_CJK = [
+  "什么", "为什么", "怎么", "如何", "哪", "吗", "何", "请问",
+  "なに", "なぜ", "どう", "ですか", "教えて",
+];
+
+const TOKEN_SPLIT_RE =
+  /[\s,.;:!?()\[\]{}"'«»“”„‚‘’\u2014\u2013\-/]+/;
+
+export function hasQuestionIntent(text) {
+  const lower = String(text ?? "").toLowerCase();
+  if (lower.includes("?") || lower.includes("？")) return true;
+  const tokens = lower.split(TOKEN_SPLIT_RE).filter(Boolean);
+  if (tokens.some((tok) => QUESTION_WORDS.has(tok))) return true;
+  if (QUESTION_PHRASES.some((p) => lower.includes(p))) return true;
+  return QUESTION_SUBSTRINGS_CJK.some((s) => lower.includes(s));
+}
 
 function looksLikeTokenName(text) {
   const trimmed = text.trim();
   if (trimmed.length > 20) return false;
   if (trimmed.split(/\s+/).length > 2) return false;
   if (trimmed.includes("?")) return false;
-  if (QUESTION_WORD_RE.test(trimmed)) return false;
+  if (hasQuestionIntent(trimmed)) return false;
   return NAME_RE.test(trimmed);
 }
 
-// Routing decision, exported for tests: "address" | "gainers" |
-// "token" | "chat". No network calls here.
+// A slash-command mention: "/" at the start of a token, followed by a
+// command-like word. The "/" must be preceded by the start of the text
+// or whitespace, so "https://..." never matches. Returns the first
+// mentioned command name, lowercased, or null. A bare "/check" never
+// reaches here (bot.js handles slash messages); this is for free text
+// that MENTIONS a command, like "what is /check for?".
+const COMMAND_MENTION_RE = /(?:^|\s)\/([A-Za-z][A-Za-z0-9_]*)/;
+
+export function findMentionedCommand(text) {
+  const m = COMMAND_MENTION_RE.exec(String(text ?? ""));
+  return m ? m[1].toLowerCase() : null;
+}
+
+// Routing decision, exported for tests: "address" | "command" |
+// "gainers" | "token" | "chat". No network calls here.
 export function routeChatText(text) {
   const trimmed = (text ?? "").trim();
   if (!trimmed) return "chat";
-  if (trimmed.split(/\s+/).some((word) => ADDRESS_RE.test(word))) {
+  if (findAddress(trimmed)) {
     return "address";
+  }
+  if (findMentionedCommand(trimmed) && hasQuestionIntent(trimmed)) {
+    return "command";
   }
   if (GAINERS_RE.test(trimmed)) return "gainers";
   if (looksLikeTokenName(trimmed)) return "token";
@@ -238,6 +335,74 @@ export function withHelpPointer(reply, lang = "en") {
   return `${text}\n\n${t("help.pointer", lang)}`;
 }
 
+// Closest real commands for a command name the bot does not have.
+// Keywords come from the unknown name plus the question text (words of
+// 4 letters or more, minus question words and filler). Each command
+// scores one point per keyword that appears in its name, short
+// description, or group, or whose name appears inside the keyword.
+// Top 3 by score, table order breaking ties. No keyword match at all:
+// the three core commands (check, coins, gainers). Exported for tests.
+const CORE_COMMANDS = ["check", "coins", "gainers"];
+const SUGGEST_STOPWORDS = new Set([
+  "command", "slash", "perintah", "fungsi", "guna", "kegunaan", "untuk",
+  "yang", "dari", "dalam", "adalah", "saya", "kamu", "want", "need",
+  "know", "like", "just", "mean", "means", "work", "works", "used",
+  "using", "about", "please", "your", "does", "with", "from", "this",
+  "that",
+]);
+
+export function suggestCommands(name, text) {
+  const keywords = new Set([String(name ?? "").toLowerCase()]);
+  const tokens = String(text ?? "")
+    .toLowerCase()
+    .split(TOKEN_SPLIT_RE)
+    .filter(Boolean);
+  for (const tok of tokens) {
+    if (tok.length < 4) continue;
+    if (QUESTION_WORDS.has(tok)) continue;
+    if (SUGGEST_STOPWORDS.has(tok)) continue;
+    keywords.add(tok);
+  }
+  const scored = COMMANDS.map((cmd, index) => {
+    const hay = `${cmd.name} ${cmd.short} ${cmd.group}`.toLowerCase();
+    let score = 0;
+    for (const kw of keywords) {
+      if (hay.includes(kw) || kw.includes(cmd.name)) score += 1;
+    }
+    return { cmd, score, index };
+  })
+    .filter((s) => s.score > 0)
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, 3)
+    .map((s) => s.cmd);
+  if (scored.length > 0) return scored;
+  return CORE_COMMANDS.map((n) => getCommand(n)).filter(Boolean);
+}
+
+function unknownCommandAnswer(name, text, lang) {
+  const lines = [
+    t("unknown.command", lang, { cmd: name }),
+    "",
+    t("command.unknown.suggest", lang),
+  ];
+  for (const cmd of suggestCommands(name, text)) {
+    const text = commandText(cmd, lang);
+    lines.push(
+      `/${cmd.name} - ${escapeHtml(text.short)} ${t("label.example", lang)} ${escapeHtml(cmd.example)}`,
+    );
+  }
+  return lines.join("\n");
+}
+
+// Answer to a question about a slash command, in the chat's language:
+// an existing command gets its full detail from the table
+// (explanation, usage, example); an unknown one gets the "I don't know"
+// line plus the closest real commands with examples.
+export function commandQuestionAnswer(name, text, lang = "en") {
+  if (getCommand(name)) return helpForCommand(name, lang);
+  return unknownCommandAnswer(name, text, lang);
+}
+
 export async function handleChatText(text, lang = "en", chatId = null) {
   const trimmed = (text ?? "").trim();
   if (!trimmed) {
@@ -245,10 +410,10 @@ export async function handleChatText(text, lang = "en", chatId = null) {
   }
   const route = routeChatText(trimmed);
   if (route === "address") {
-    const address = trimmed
-      .split(/\s+/)
-      .find((word) => ADDRESS_RE.test(word));
-    return buildCheckMemo(address, lang, { chatId });
+    return buildCheckMemo(findAddress(trimmed), lang, { chatId });
+  }
+  if (route === "command") {
+    return commandQuestionAnswer(findMentionedCommand(trimmed), trimmed, lang);
   }
   if (route === "gainers") return topGainersAnswer(lang);
   if (route === "token") return searchTokenAnswer(trimmed, lang, chatId);

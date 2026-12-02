@@ -35,7 +35,11 @@ async function chatCompletions({ system, user }) {
     throw new Error(`LLM ${response.status}: ${body.slice(0, 200)}`);
   }
   const payload = await response.json();
-  return payload?.choices?.[0]?.message?.content?.trim() ?? "";
+  const content = payload?.choices?.[0]?.message?.content?.trim() ?? "";
+  // The model sometimes emits literal backslash-n instead of real line
+  // breaks; Telegram would show "\n" as visible text. Convert them so
+  // every model reply renders with real newlines.
+  return content.replaceAll("\\n", "\n");
 }
 
 export async function writeVerdict({ title, data, lang = "en" }) {

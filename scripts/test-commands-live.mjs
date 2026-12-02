@@ -22,6 +22,7 @@ import { getLanguage, setLanguage, t } from "../src/i18n.js";
 const VIDA = "4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump";
 const VIDA_POOL = "CMUtVQkd96VqPWkpLKSXe2jacxemRTH5YKk54q3t1Zog";
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const SOL = "So11111111111111111111111111111111111111112";
 const WALLET = "Bj2b8snWGC74RmUEe9VAy5C8Tfs2dtgMfVkK2qFSzvVo";
 const TEST_CHAT_ID = 999999999;
 
@@ -52,13 +53,21 @@ function record(label, ok, detail = "") {
 
 // A reply passes when it is a real answer, not an error wrapper.
 // "No recent trades" and similar empty states are valid answers:
-// the endpoint worked, the data is just empty.
+// the endpoint worked, the data is just empty. A reply may be an
+// array of packed messages (/newpools): every part must be a real
+// answer, each under the Telegram limit.
 function isAnswer(reply) {
+  const parts = Array.isArray(reply) ? reply : [reply];
   return (
-    typeof reply === "string" &&
-    reply.length > 0 &&
-    !reply.startsWith("Could not") &&
-    !reply.includes("Could not run")
+    parts.length > 0 &&
+    parts.every(
+      (part) =>
+        typeof part === "string" &&
+        part.length > 0 &&
+        part.length <= 4000 &&
+        !part.startsWith("Could not") &&
+        !part.includes("Could not run"),
+    )
   );
 }
 
@@ -131,7 +140,52 @@ async function main() {
   await cmd("/ohlcv VIDA pool", "ohlcv", [VIDA_POOL]);
   await cmd("/pooltrades VIDA pool", "pooltrades", [VIDA_POOL]);
   await cmd("/tokentrades VIDA", "tokentrades", [VIDA]);
-  await cmd("/newpools", "newpools", []);
+  // --- /newpools renders a full memo per pool (2 Dec 2026) ---
+  // Same template as /check: contract, price, MC, 24h volume, top-10
+  // holders, mint/freeze authority, honeypot, GT score, verdict, footer.
+  try {
+    const reply = await dispatchCommand("newpools", [], {
+      lang: "en",
+      chatId: TEST_CHAT_ID,
+    });
+    const parts = Array.isArray(reply) ? reply : [reply];
+    const joined = parts.join("\n");
+    record("/newpools", isAnswer(reply), joined.slice(0, 160));
+    // Split into memo blocks on the memo title line. A short-card
+    // fallback has no "Due diligence:" title; it carries
+    // " / SOL: <code>" instead. (packMessages may fit everything in
+    // one message, so counting parts tells nothing.)
+    const marker = "\n🔍 Due diligence:";
+    const memos = joined
+      .split(marker)
+      .slice(1)
+      .map((b) => `🔍 Due diligence:${b}`);
+    const cards = (joined.match(/\/ SOL: <code>/g) ?? []).length;
+    const full = memos.filter(
+      (m) =>
+        m.includes("Contract: <code>") &&
+        m.includes("Price:") &&
+        m.includes("MC:") &&
+        m.includes("24h volume:") &&
+        m.includes("Top-10 holders:") &&
+        m.includes("Mint authority") &&
+        m.includes("Freeze authority") &&
+        m.includes("Honeypot") &&
+        m.includes("GT score:") &&
+        (m.includes("📊") || m.includes("🛡️") || m.includes("🎯")) &&
+        m.includes("Powered by CoinGecko"),
+    ).length;
+    record(
+      "/newpools full memo per pool",
+      parts.every((p) => p.length <= 4000) &&
+        memos.length > 0 &&
+        full === memos.length,
+      `${parts.length} messages, ${memos.length + cards} pools, ${full}/${memos.length} full memos${cards > 0 ? `, ${cards} short-card fallback` : ""}`,
+    );
+  } catch (error) {
+    record("/newpools", false, `threw: ${error.message}`);
+    record("/newpools full memo per pool", false, `threw: ${error.message}`);
+  }
   await cmd("/trendingpools", "trendingpools", []);
   await cmd("/gainers", "gainers", []);
   await cmd("/megafilter", "megafilter", []);
@@ -161,7 +215,25 @@ async function main() {
     }
   }
 
-  // --- Attribution link in one command reply (/coins) ---
+  // --- /check with the new table example (SOL mint, 2 Dec 2026) ---
+  // The example no longer uses VIDA; the SOL mint must return a valid
+  // memo in both languages, with the contract in monospace.
+  for (const lang of ["en", "id"]) {
+    try {
+      const memo = await buildCheckMemo(SOL, lang);
+      const label = lang === "en" ? "GT score" : "Skor GT";
+      record(
+        `/check SOL memo ${lang}`,
+        memo.includes(`<code>${SOL}</code>`) &&
+          memo.includes("Powered by CoinGecko") &&
+          memo.includes('href="https://www.coingecko.com/"') &&
+          memo.includes(label),
+        memo.split("\n").slice(0, 3).join(" | "),
+      );
+    } catch (error) {
+      record(`/check SOL memo ${lang}`, false, `threw: ${error.message}`);
+    }
+  }
   try {
     const coins = await dispatchCommand("coins", [], {
       lang: "en",
