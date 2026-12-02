@@ -80,3 +80,21 @@ export async function sendMessage({ botToken, chatId, text }) {
   }
   throw lastError;
 }
+
+// Typing indicator for replies that take seconds (free chat, memos).
+// Best-effort: a failed action never blocks the reply, so this never
+// throws. Telegram shows "typing..." for about 5 seconds, so the
+// caller re-sends it while still working.
+export async function sendChatAction({ botToken, chatId, action = "typing" }) {
+  const url = `https://api.telegram.org/bot${botToken}/sendChatAction`;
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, action }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
