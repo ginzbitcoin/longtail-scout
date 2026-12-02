@@ -27,7 +27,7 @@ import { fmtPrice } from "./format.js";
 import { buildCheckMemo } from "./memo.js";
 import { chatReply } from "./llm.js";
 import { coinCard, joinCards } from "./cards.js";
-import { escapeHtml } from "./telegram.js";
+import { escapeHtml, COINGECKO_FOOTER } from "./telegram.js";
 import { t, languageName, getLastToken } from "./i18n.js";
 
 const ADDRESS_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -129,7 +129,7 @@ export async function topGainersAnswer(lang = "en") {
     "",
     ...joinCards(cards),
     "",
-    "Powered by CoinGecko",
+    COINGECKO_FOOTER,
   ].join("\n");
 }
 

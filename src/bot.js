@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { config } from "./config.js";
-import { sendMessage, escapeHtml } from "./telegram.js";
+import { sendMessage, escapeHtml, COINGECKO_FOOTER } from "./telegram.js";
 import { buildCheckMemo } from "./memo.js";
 import { handleChatText } from "./chat.js";
 import {
@@ -189,7 +189,11 @@ export async function handleUpdate(update) {
     return;
   }
   if (parsed.command === "start") {
-    await sendMessage({ botToken, chatId, text: t("start.text", lang) });
+    await sendMessage({
+      botToken,
+      chatId,
+      text: `${t("start.text", lang)}\n${COINGECKO_FOOTER}`,
+    });
     return;
   }
   if (parsed.command === "help") {
