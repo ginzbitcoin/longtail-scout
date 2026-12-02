@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { config } from "./config.js";
-import { sendMessage, escapeHtml, COINGECKO_FOOTER } from "./telegram.js";
+import { sendMessage, sendChatAction, escapeHtml, COINGECKO_FOOTER } from "./telegram.js";
 import { buildCheckMemo } from "./memo.js";
 import { handleChatText } from "./chat.js";
 import {
@@ -166,10 +166,27 @@ export async function handleUpdate(update) {
       await sendMessage({ botToken, chatId, text: pending });
       return;
     }
+    // Free-text chat can take seconds (CoinGecko plus the model), so
+    // show the typing indicator while it works, re-sent every 4
+    // seconds because Telegram drops it after about 5. Best-effort:
+    // a failed indicator never blocks the reply.
+    let typingTimer = null;
+    const stopTyping = () => {
+      if (typingTimer !== null) {
+        clearInterval(typingTimer);
+        typingTimer = null;
+      }
+    };
     try {
+      await sendChatAction({ botToken, chatId });
+      typingTimer = setInterval(() => {
+        sendChatAction({ botToken, chatId });
+      }, 4000);
       const reply = await handleChatText(message.text, lang, chatId);
+      stopTyping();
       await sendMessage({ botToken, chatId, text: reply });
     } catch (error) {
+      stopTyping();
       await sendMessage({
         botToken,
         chatId,

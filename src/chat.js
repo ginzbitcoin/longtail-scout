@@ -251,14 +251,105 @@ async function searchTokenAnswer(query, lang = "en", chatId = null) {
   return buildCheckMemo(address, lang, { chatId });
 }
 
-// System prompt for free chat, with the last-token context when the
-// user has just seen a memo for a token: a follow-up question ("is it
-// safe?") is about THAT token. The prompt names the token and its
-// contract, plus live figures fetched just now, so the model answers
-// about the right token and never invents another one or its figures.
-// Without a last token, the prompt is the plain template. A failed
-// figures fetch still leaves the name and address, with an instruction
-// to say a figure is missing instead of inventing one.
+// Relevance gate for the last-token context: the stored token is only
+// mentioned when the user's message is actually about it. A general
+// question ("the purpose?", "what can you do?") gets the plain base
+// prompt, so the model never volunteers an unrelated token. The gate
+// opens on a direct mention (symbol as a word, name, or address) or on
+// a pronoun ("it", "this token") together with a topic word (price,
+// safety, holders, market, trade). Topic words cover all 14 chat
+// languages; CJK words match as substrings because those languages
+// have no spaces. A single-word name matches as a word, not a
+// substring, so "VIDA" never trips on "DAVIDA" or "VIDA2" (a
+// standalone Spanish "vida" still reads as the symbol; that
+// ambiguity is inherent to the word itself).
+const TOKEN_PRONOUNS = new Set([
+  "it", "its", "this", "that",
+  "ini", "itu",
+  "este", "esta", "esto", "ese", "esa",
+  "cette", "cet",
+  "dies", "dieser", "diese", "dieses",
+  "isto", "isso",
+  "questo", "questa",
+  "bu", "şu",
+  "это", "этот", "эта",
+  "هذا", "هذه", "ذلك",
+  "यह", "ये", "वह",
+  "이것", "그것", "저것",
+  "これ", "それ", "あれ",
+  "这个", "那个",
+]);
+const TOKEN_TOPIC_WORDS = new Set([
+  // Price
+  "price", "harga", "precio", "prix", "preis", "preço", "prezzo",
+  "fiyat", "цена", "стоимость", "سعر", "कीमत", "worth", "value",
+  "nilai", "valor", "valeur", "wert", "değer",
+  // Safety
+  "safe", "safety", "aman", "seguro", "sûr", "sûre", "sicher",
+  "sicuro", "güvenli", "безопасно", "безопасный", "آمن", "सुरक्षित",
+  "risk", "risiko", "riesgo", "risque", "honeypot", "mint", "freeze",
+  "scam", "rug", "legit", "trustworthy",
+  // Holders
+  "holder", "holders", "pemegang", "détenteur", "inhaber", "detentor",
+  "titolare", "sahip", "держатель", "حامل", "धारक", "distribution",
+  "distribusi",
+  // Market and trade
+  "market", "cap", "volume", "chart", "trade", "trading", "buy",
+  "sell", "beli", "jual", "comprar", "vender", "acheter", "vendre",
+  "kaufen", "verkaufen", "comprare", "vendere", "almak", "satmak",
+  "купить", "продать",
+  // The token itself
+  "token", "coin", "koin",
+]);
+const TOKEN_TOPIC_SUBSTRINGS_CJK = [
+  "价格", "价值", "安全", "持有", "买入", "卖出", "交易", "市场",
+  "価格", "保有", "取引", "チャート",
+  "가격", "안전", "거래", "매수", "매도", "홀더",
+];
+
+// Exported for tests: is this message about the stored last token?
+export function isAboutLastToken(text, last) {
+  if (!last || typeof last.address !== "string") return false;
+  const lower = String(text ?? "").toLowerCase();
+  const tokens = lower.split(TOKEN_SPLIT_RE).filter(Boolean);
+  const tokenSet = new Set(tokens);
+  // Direct mention: symbol as a word, name as a word (single-word
+  // name) or phrase (multi-word name), or the address itself.
+  const symbol = String(last.symbol ?? "").toLowerCase();
+  if (symbol && symbol.length >= 2 && tokenSet.has(symbol)) return true;
+  const name = String(last.name ?? "").toLowerCase();
+  if (name && name.length >= 3) {
+    if (name.includes(" ")) {
+      if (lower.includes(name)) return true;
+    } else if (tokenSet.has(name)) {
+      return true;
+    }
+  }
+  if (lower.includes(last.address.toLowerCase())) return true;
+  // Pronoun plus a topic word: "is it safe?", "what is its price?".
+  const hasPronoun =
+    tokens.some((tok) => TOKEN_PRONOUNS.has(tok)) ||
+    lower.includes("this token") ||
+    lower.includes("that token") ||
+    lower.includes("this coin") ||
+    lower.includes("that coin");
+  if (!hasPronoun) return false;
+  if (tokens.some((tok) => TOKEN_TOPIC_WORDS.has(tok))) return true;
+  return TOKEN_TOPIC_SUBSTRINGS_CJK.some((s) => lower.includes(s));
+}
+
+// System prompt for free chat, with the last-token context only when
+// the relevance gate says the message is about that token: a follow-up
+// question ("is it safe?") is about THAT token, so the prompt names
+// the token and its contract, plus live figures fetched just now, so
+// the model answers about the right token and never invents another
+// one or its figures. A general question ("the purpose?") gets the
+// plain template with no token in it, so the model never volunteers
+// an unrelated token. Without a last token, the prompt is the plain
+// template. A failed figures fetch still leaves the name and address,
+// with an instruction to say a figure is missing instead of inventing
+// one. The live figures are only fetched when the gate opens, so a
+// general question costs no CoinGecko call either.
 function usdFigure(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return null;
@@ -283,11 +374,11 @@ function authorityFigure(live) {
   return null;
 }
 
-export async function chatSystemPrompt(lang = "en", chatId = null) {
+export async function chatSystemPrompt(lang = "en", chatId = null, text = "") {
   const base = t("chat.system", lang, { language: languageName(lang) });
   const last =
     chatId !== undefined && chatId !== null ? getLastToken(chatId) : null;
-  if (!last) return base;
+  if (!last || !isAboutLastToken(text, last)) return base;
   const figures = [];
   try {
     const [info, meta] = await Promise.all([
@@ -423,7 +514,7 @@ export async function handleChatText(text, lang = "en", chatId = null) {
   return escapeHtml(
     withHelpPointer(
       await chatReply({
-        system: await chatSystemPrompt(lang, chatId),
+        system: await chatSystemPrompt(lang, chatId, trimmed),
         user: trimmed,
       }),
       lang,
