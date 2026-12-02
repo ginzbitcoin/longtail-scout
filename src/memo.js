@@ -11,7 +11,7 @@ import {
   top10Share,
 } from "./coingecko.js";
 import { writeVerdict } from "./llm.js";
-import { escapeHtml } from "./telegram.js";
+import { escapeHtml, COINGECKO_FOOTER } from "./telegram.js";
 import { fmtPct, fmtPrice, fmtScore, fmtUsd, round1, roundSig3, roundUsd } from "./format.js";
 import { t, setLastToken } from "./i18n.js";
 
@@ -66,7 +66,7 @@ export function formatMemo(data, memo, lang = "en") {
     }
   }
   lines.push("");
-  lines.push("Powered by CoinGecko");
+  lines.push(COINGECKO_FOOTER);
   return lines.join("\n");
 }
 

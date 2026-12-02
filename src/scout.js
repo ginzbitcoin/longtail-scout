@@ -22,7 +22,7 @@ import {
   top10Share,
 } from "./coingecko.js";
 import { writeVerdict } from "./llm.js";
-import { sendMessage, escapeHtml } from "./telegram.js";
+import { sendMessage, escapeHtml, COINGECKO_FOOTER } from "./telegram.js";
 import { round1, roundSig3, roundUsd } from "./format.js";
 import { coinCard } from "./cards.js";
 import { getLanguage, t } from "./i18n.js";
@@ -243,7 +243,7 @@ async function main() {
       }),
     );
   }
-  lines.push("Powered by CoinGecko");
+  lines.push(COINGECKO_FOOTER);
 
   const brief = lines.join("\n");
   const stamp = new Date().toISOString().slice(0, 10);

@@ -61,7 +61,7 @@ import {
   topGainersPools,
 } from "./coingecko.js";
 import { fmtUsd, fmtPrice, fmtPct, fmtScore } from "./format.js";
-import { escapeHtml } from "./telegram.js";
+import { escapeHtml, COINGECKO_FOOTER } from "./telegram.js";
 import { coinCard, joinCards } from "./cards.js";
 import { topGainersAnswer } from "./chat.js";
 import {
@@ -77,7 +77,7 @@ import {
   languageList,
 } from "./i18n.js";
 
-const FOOTER = "Powered by CoinGecko";
+const FOOTER = COINGECKO_FOOTER;
 const ADDRESS_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const COIN_ID_RE = /^[a-z0-9][a-z0-9-]*$/i;
 const NETWORK_RE = /^[a-z0-9][a-z0-9-]*$/i;
@@ -1758,7 +1758,7 @@ export function helpMessages(lang = "en") {
     }
     parts.push(lines.join("\n"));
   }
-  parts.push(t("help.tips", lang));
+  parts.push(`${t("help.tips", lang)}\n\n${COINGECKO_FOOTER}`);
   return packMessages(parts);
 }
 

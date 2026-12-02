@@ -229,5 +229,5 @@ intro/outro) and 2-4 screenshots from the bot chat.
 
 Longtail Scout is free to use under the MIT License. See `LICENSE`.
 
-Powered by CoinGecko
-Data by CoinGecko API
+[Powered by CoinGecko](https://www.coingecko.com/)
+[Data by CoinGecko API](https://www.coingecko.com/)

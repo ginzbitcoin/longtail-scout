@@ -6,6 +6,13 @@
 // (the desktop Ctrl+Shift+M look). Every dynamic value that goes into a
 // message must pass through escapeHtml first, or one stray "<" breaks
 // the whole send with a 400.
+// Attribution footer for every bot reply: a link to CoinGecko. It renders
+// as a tappable link in Telegram (parse_mode HTML). If a send fails with
+// a 400, the plain-text retry in sendMessage strips the tags, so the
+// user still sees exactly "Powered by CoinGecko".
+export const COINGECKO_FOOTER =
+  '<a href="https://www.coingecko.com/">Powered by CoinGecko</a>';
+
 export function escapeHtml(value) {
   return String(value ?? "")
     .replaceAll("&", "&amp;")

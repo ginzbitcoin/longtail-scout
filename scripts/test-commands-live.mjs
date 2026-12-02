@@ -143,6 +143,7 @@ async function main() {
   await cmd("/wallettransfers solana wallet", "wallettransfers", ["solana", WALLET]);
 
   // --- /check regression: memo format unchanged, both languages ---
+  // The attribution footer is a link to CoinGecko in the rendered memo.
   for (const lang of ["en", "id"]) {
     try {
       const memo = await buildCheckMemo(VIDA, lang);
@@ -151,12 +152,29 @@ async function main() {
         `/check VIDA memo ${lang}`,
         memo.includes(`<code>${VIDA}</code>`) &&
           memo.includes("Powered by CoinGecko") &&
+          memo.includes('href="https://www.coingecko.com/"') &&
           memo.includes(label),
         memo.split("\n").slice(0, 3).join(" | "),
       );
     } catch (error) {
       record(`/check VIDA memo ${lang}`, false, `threw: ${error.message}`);
     }
+  }
+
+  // --- Attribution link in one command reply (/coins) ---
+  try {
+    const coins = await dispatchCommand("coins", [], {
+      lang: "en",
+      chatId: TEST_CHAT_ID,
+    });
+    record(
+      "/coins reply links to CoinGecko",
+      coins.includes("Powered by CoinGecko") &&
+        coins.includes('href="https://www.coingecko.com/"'),
+      coins.split("\n").slice(-2).join(" | "),
+    );
+  } catch (error) {
+    record("/coins reply links to CoinGecko", false, `threw: ${error.message}`);
   }
 
   // --- Free-text "Who are you?", both languages ---
