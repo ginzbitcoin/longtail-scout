@@ -1,4 +1,6 @@
-// Telegram bot handler (Blueprint 2): /start, /help, /check <address>.
+// Telegram bot handler (Blueprint 2): /start, /help, /check <address>,
+// plus free-text chat: paste an address, name a token, or ask for the
+// rising tokens, and the bot answers from live CoinGecko data.
 // Long-polls getUpdates, plain fetch, no dependencies. Two modes:
 //   node src/bot.js         run forever (poll loop)
 //   node src/bot.js --once  process pending updates once, then exit
@@ -11,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { config } from "./config.js";
 import { sendMessage } from "./telegram.js";
 import { buildCheckMemo } from "./memo.js";
+import { handleChatText } from "./chat.js";
 
 const API = `https://api.telegram.org/bot${config.telegramBotToken}`;
 const OFFSET_FILE = join(
@@ -58,6 +61,7 @@ const START_TEXT = [
   "Hello, I am Long Tail Scout.",
   "I screen new Solana pools with CoinGecko data and write short verdicts.",
   "Send /check <solana-token-address> for a due-diligence memo on one token, or /help for the full list.",
+  "You can also just talk to me: paste a token address, name a token, or ask for the rising tokens.",
   "Powered by CoinGecko",
 ].join("\n");
 
@@ -65,6 +69,7 @@ const HELP_TEXT = [
   "/check <solana-token-address> - due-diligence memo for one token: price, market cap, top-10 holders, mint and freeze authority, honeypot flag, GT score.",
   "/start - about this bot.",
   "/help - this list.",
+  "No slash needed: paste a token address, name a token, or ask for the rising tokens and I will answer from live CoinGecko data.",
   "The daily brief lists the top 5 new Solana pools screened in the last 24 hours.",
   "Powered by CoinGecko",
 ].join("\n");
@@ -87,11 +92,17 @@ export async function handleUpdate(update) {
   const botToken = config.telegramBotToken;
   const parsed = parseCommand(message.text);
   if (!parsed) {
-    await sendMessage({
-      botToken,
-      chatId,
-      text: "I only understand /start, /help and /check <solana-token-address>.",
-    });
+    // Free-text chat: address, token name, rising tokens, or open chat.
+    try {
+      const reply = await handleChatText(message.text);
+      await sendMessage({ botToken, chatId, text: reply });
+    } catch (error) {
+      await sendMessage({
+        botToken,
+        chatId,
+        text: `Sorry, I could not answer that: ${String(error.message).slice(0, 200)}`,
+      });
+    }
     return;
   }
   if (parsed.command === "start") {

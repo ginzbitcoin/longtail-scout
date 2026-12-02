@@ -23,7 +23,8 @@ import {
 } from "./coingecko.js";
 import { writeVerdict } from "./upstage.js";
 import { sendMessage } from "./telegram.js";
-import { fmtPct, fmtScore, fmtUsd, round1, roundSig3, roundUsd } from "./format.js";
+import { round1, roundSig3, roundUsd } from "./format.js";
+import { coinCard } from "./cards.js";
 
 const MAX_POOLS = 20;
 const MAX_PASSED = 5;
@@ -64,6 +65,9 @@ async function enrich(pool) {
     txns24h: poolTxns24h(pool),
     priceUsd: attributes.base_token_price_usd ?? null,
     volume24hUsd: attributes.volume_usd?.h24 ?? null,
+    priceChange24hPct: attributes.price_change_percentage?.h24 ?? null,
+    marketCapUsd: attributes.market_cap_usd ?? null,
+    fdvUsd: attributes.fdv_usd ?? null,
     mintAuthorityLive: null,
     freezeAuthorityLive: null,
     isHoneypot: null,
@@ -149,7 +153,7 @@ async function main() {
       verifiedCount(b) - verifiedCount(a) ||
       (b.txns24h ?? 0) - (a.txns24h ?? 0),
   );
-  const lines = ["Solana new-pool scout, daily brief", ""];
+  const blocks = [];
   const shown = ranked.slice(0, MAX_PASSED);
   for (const item of shown) {
     let verdict = "";
@@ -174,9 +178,17 @@ async function main() {
         verdict = `Verdict unavailable: ${error.message.slice(0, 80)}`;
       }
     }
-    lines.push(`- ${item.name}`);
-    lines.push(`  reserve ${fmtUsd(item.reserveUsd)} | 24h volume ${fmtUsd(item.volume24hUsd)} | top-10 holders ${fmtPct(item.top10Share)} | GT score ${fmtScore(item.gtScore)}`);
-    if (verdict) lines.push(`  ${verdict}`);
+    // One card per coin: contract, price, 24h change, market cap (or
+    // FDV when the market cap is missing), liquidity, pool link, then
+    // the verdict. A blank line separates one coin from the next.
+    const block = coinCard(item);
+    if (verdict) block.push(verdict);
+    blocks.push(block);
+  }
+  const lines = ["Solana new-pool scout, daily brief", ""];
+  for (const block of blocks) {
+    if (lines.length > 2) lines.push("");
+    lines.push(...block);
   }
   lines.push("");
   lines.push(

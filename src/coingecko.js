@@ -108,6 +108,32 @@ export async function megafilterPools({
   });
 }
 
+// Token search by name or symbol (GeckoTerminal search).
+// Docs: /onchain/search/pools
+export async function searchPools(query, { network = "solana" } = {}) {
+  return request("/onchain/search/pools", { query, network });
+}
+
+// Top rising Solana pools: server-side sort by 24h price change, with
+// floors that keep the list honest (real reserve, real 24h volume).
+// The sanity cap for absurd 24h prints lives in src/chat.js, not here.
+export async function topGainersPools({
+  page = 1,
+  poolCreatedHourMax = 24,
+  reserveInUsdMin = 10000,
+  reserveInUsdMax = 10000000,
+  h24VolumeUsdMin = 10000,
+} = {}) {
+  return megafilterPools({
+    page,
+    sort: "h24_price_change_percentage_desc",
+    poolCreatedHourMax,
+    reserveInUsdMin,
+    reserveInUsdMax,
+    h24VolumeUsdMin,
+  });
+}
+
 // Token market data for one Solana token address.
 // Docs: /onchain/networks/{network}/tokens/{address}, include=top_pools.
 export async function getTokenInfo(address, { include = "top_pools" } = {}) {
