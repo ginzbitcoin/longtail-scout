@@ -13,7 +13,10 @@ track), 1-15 Dec 2026.
 
 - Daily scout: new Solana pools from the last 24 hours, screened by the
   CoinGecko megafilter, enriched with token info and top holders.
-- `/check` memo: on-demand due-diligence for one Solana token address
+- Telegram bot: /start, /help, and /check <solana-token-address> for an
+  on-demand due-diligence memo in the chat (`npm run bot`, or
+  `npm run bot:once` for one poll round from a 1-minute cron).
+- `/check` memo: the same memo from the command line
   (`node src/check.js <address>`).
 - Mover watch ("Why did it move?") is a stretch goal, not built yet.
 
@@ -26,6 +29,8 @@ cp .env.example .env
 # Fill in your own keys in .env. Never commit .env.
 npm run scout:dry   # print one brief to the console, no Telegram send
 npm run scout       # send the daily brief to Telegram
+npm run bot         # answer /start, /help, /check in Telegram (long polling)
+npm run bot:once    # process pending updates once, then exit (cron mode)
 node src/check.js <solana-token-address>
 ```
 
