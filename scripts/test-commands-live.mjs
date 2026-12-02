@@ -20,7 +20,7 @@ import { buildCheckMemo } from "../src/memo.js";
 import { getLanguage, setLanguage, t } from "../src/i18n.js";
 
 const VIDA = "4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump";
-const VIDA_POOL = "CMUtVQkd96VqPWkpLKSXe2jacxemRTH5YKk54q3t1Zog";
+const SOL_USDC_POOL = "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE";
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const SOL = "So11111111111111111111111111111111111111112";
 const WALLET = "Bj2b8snWGC74RmUEe9VAy5C8Tfs2dtgMfVkK2qFSzvVo";
@@ -136,9 +136,9 @@ async function main() {
   await cmd("/tokeninfo VIDA", "tokeninfo", [VIDA]);
   await cmd("/holders VIDA", "holders", [VIDA]);
   await cmd("/toptraders VIDA", "toptraders", [VIDA]);
-  await cmd("/pool VIDA pool", "pool", [VIDA_POOL]);
-  await cmd("/ohlcv VIDA pool", "ohlcv", [VIDA_POOL]);
-  await cmd("/pooltrades VIDA pool", "pooltrades", [VIDA_POOL]);
+  await cmd("/pool SOL/USDC pool", "pool", [SOL_USDC_POOL]);
+  await cmd("/ohlcv SOL/USDC pool", "ohlcv", [SOL_USDC_POOL]);
+  await cmd("/pooltrades SOL/USDC pool", "pooltrades", [SOL_USDC_POOL]);
   await cmd("/tokentrades VIDA", "tokentrades", [VIDA]);
   // --- List commands render a full memo per pool (2 Dec 2026) ---
   // Same template as /check: contract, price, MC, 24h volume, top-10

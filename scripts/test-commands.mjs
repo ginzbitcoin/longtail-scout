@@ -166,7 +166,7 @@ const usageCases = [
   ["toptraders", ["x"]],
   ["pool", ["x"]],
   ["ohlcv", ["x"]],
-  ["ohlcv", ["CMUtVQkd96VqPWkpLKSXe2jacxemRTH5YKk54q3t1Zog", "week"]],
+  ["ohlcv", ["Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE", "week"]],
   ["pooltrades", ["x"]],
   ["tokentrades", ["x"]],
   ["searchpools", []],
