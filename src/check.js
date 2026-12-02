@@ -13,6 +13,7 @@ import {
   top10Share,
 } from "./coingecko.js";
 import { writeVerdict } from "./upstage.js";
+import { fmtPct, fmtPrice, fmtScore, fmtUsd, round1, roundSig3, roundUsd } from "./format.js";
 
 const address = process.argv[2];
 if (!address) {
@@ -38,17 +39,17 @@ const data = {
   address,
   name: attributes.name ?? "unknown",
   symbol: attributes.symbol ?? "unknown",
-  price_usd: attributes.price_usd ?? null,
-  market_cap_usd: attributes.market_cap_usd ?? null,
-  fdv_usd: attributes.fdv_usd ?? null,
-  volume_24h_usd: attributes.volume_usd?.h24 ?? null,
-  price_change_24h_pct: attributes.price_change_percentage?.h24 ?? null,
-  top10_share_pct: share,
+  price_usd: roundSig3(attributes.price_usd ?? null),
+  market_cap_usd: roundUsd(attributes.market_cap_usd ?? null),
+  fdv_usd: roundUsd(attributes.fdv_usd ?? null),
+  volume_24h_usd: roundUsd(attributes.volume_usd?.h24 ?? null),
+  price_change_24h_pct: round1(attributes.price_change_percentage?.h24 ?? null),
+  top10_share_pct: round1(share),
   mint_authority_live: flags.mintAuthorityLive,
   freeze_authority_live: flags.freezeAuthorityLive,
   is_honeypot: flags.isHoneypot,
-  gt_score: flags.gtScore,
-  developer_holding_pct: flags.developerHoldingPercentage,
+  gt_score: round1(flags.gtScore),
+  developer_holding_pct: round1(flags.developerHoldingPercentage),
 };
 
 let memo = "";
@@ -60,7 +61,7 @@ if (config.upstageApiKey) {
 }
 
 console.log(`Due diligence: ${data.name} (${data.symbol})`);
-console.log(`Price $${data.price_usd ?? "no data"} | MC $${data.market_cap_usd ?? "no data"} | 24h volume $${data.volume_24h_usd ?? "no data"}`);
-console.log(`Top-10 holders ${data.top10_share_pct ?? "no data"}% | Mint authority live: ${data.mint_authority_live ?? "unverified"} | Freeze authority live: ${data.freeze_authority_live ?? "unverified"} | Honeypot: ${data.is_honeypot ?? "unknown"} | GT score: ${data.gt_score ?? "no data"}`);
+console.log(`Price ${fmtPrice(data.price_usd)} | MC ${fmtUsd(data.market_cap_usd)} | 24h volume ${fmtUsd(data.volume_24h_usd)}`);
+console.log(`Top-10 holders ${fmtPct(data.top10_share_pct)} | Mint authority live: ${data.mint_authority_live ?? "unverified"} | Freeze authority live: ${data.freeze_authority_live ?? "unverified"} | Honeypot: ${data.is_honeypot ?? "unknown"} | GT score: ${fmtScore(data.gt_score)}`);
 if (memo) console.log(memo);
 console.log("Powered by CoinGecko");

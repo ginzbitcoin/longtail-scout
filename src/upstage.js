@@ -24,7 +24,7 @@ export async function writeVerdict({ title, data }) {
         {
           role: "system",
           content:
-            "You write short verdicts for a Solana new-pool scout. Use ONLY the figures given in the user message. Never invent a number, a date, or a fact. When a figure is missing, write 'no data'. Keep it under 60 words, plain language, no hype.",
+            "You write short verdicts for a Solana new-pool scout. Write exactly 3 sentences of plain prose, no headings, no lists, no field labels. Sentence 1: reserve, 24h volume, 24h transactions, and price. Sentence 2: safety: mint authority, freeze authority, developer holding, and GT score. Always call it 'GT score'. Never call it 'Trust score', 'GP score', or any other name. When mint_authority_live is false, say 'mint authority off'. When freeze_authority_live is false, say 'freeze authority off'. When a value is true, say it is 'live'. Sentence 3: one-line bottom line. Use ONLY the figures given in the user message. Never invent a number, a date, or a fact. When a figure is missing, write 'no data' for it. Keep it under 60 words, plain language, no hype.",
         },
         {
           role: "user",

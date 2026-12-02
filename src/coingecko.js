@@ -78,6 +78,10 @@ export async function getNewPoolsSolana({ page = 1 } = {}) {
 // networks, sort (pool_created_at_desc), pool_created_hour_min/max
 // (hours), reserve_in_usd_min/max, h24_volume_usd_min/max,
 // fdv_usd_min/max.
+// checks=no_honeypot was tested live 2 Dec 2026 and is NOT used: it
+// returns 0 pools for the last-24h window, because new pools carry
+// honeypot status "unknown" and the check drops unknowns too. The
+// scout drops only a confirmed honeypot flag instead.
 export async function megafilterPools({
   page = 1,
   networks = "solana",

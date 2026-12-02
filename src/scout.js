@@ -23,6 +23,7 @@ import {
 } from "./coingecko.js";
 import { writeVerdict } from "./upstage.js";
 import { sendMessage } from "./telegram.js";
+import { fmtPct, fmtScore, fmtUsd, round1, roundSig3, roundUsd } from "./format.js";
 
 const MAX_POOLS = 20;
 const MAX_PASSED = 5;
@@ -136,8 +137,20 @@ async function main() {
     (i) => i.dropped.length === 0 && i.review.length > 0,
   );
 
+  // Rank the top 5 by verified data first: a pool with confirmed flags
+  // outranks one with only unknowns, then by 24h transactions.
+  const verifiedCount = (item) =>
+    (item.mintAuthorityLive !== null ? 1 : 0) +
+    (item.freezeAuthorityLive !== null ? 1 : 0) +
+    (item.top10Share !== null ? 1 : 0) +
+    (item.isHoneypot !== null ? 1 : 0);
+  const ranked = [...passed].sort(
+    (a, b) =>
+      verifiedCount(b) - verifiedCount(a) ||
+      (b.txns24h ?? 0) - (a.txns24h ?? 0),
+  );
   const lines = ["Solana new-pool scout, daily brief", ""];
-  const shown = passed.slice(0, MAX_PASSED);
+  const shown = ranked.slice(0, MAX_PASSED);
   for (const item of shown) {
     let verdict = "";
     if (config.upstageApiKey) {
@@ -145,16 +158,16 @@ async function main() {
         verdict = await writeVerdict({
           title: `Pool ${item.name} (${item.tokenAddress})`,
           data: {
-            reserve_usd: item.reserveUsd,
-            volume_24h_usd: item.volume24hUsd,
-            price_usd: item.priceUsd,
+            reserve_usd: roundUsd(item.reserveUsd),
+            volume_24h_usd: roundUsd(item.volume24hUsd),
+            price_usd: roundSig3(item.priceUsd),
             txns_24h: item.txns24h,
-            top10_share_pct: item.top10Share,
+            top10_share_pct: round1(item.top10Share),
             mint_authority_live: item.mintAuthorityLive,
             freeze_authority_live: item.freezeAuthorityLive,
             is_honeypot: item.isHoneypot,
-            gt_score: item.gtScore,
-            developer_holding_pct: item.developerHoldingPercentage,
+            gt_score: round1(item.gtScore),
+            developer_holding_pct: round1(item.developerHoldingPercentage),
           },
         });
       } catch (error) {
@@ -162,7 +175,7 @@ async function main() {
       }
     }
     lines.push(`- ${item.name}`);
-    lines.push(`  reserve $${item.reserveUsd ?? "no data"} | 24h volume $${item.volume24hUsd ?? "no data"} | top-10 holders ${item.top10Share ?? "no data"}% | GT score ${item.gtScore ?? "no data"}`);
+    lines.push(`  reserve ${fmtUsd(item.reserveUsd)} | 24h volume ${fmtUsd(item.volume24hUsd)} | top-10 holders ${fmtPct(item.top10Share)} | GT score ${fmtScore(item.gtScore)}`);
     if (verdict) lines.push(`  ${verdict}`);
   }
   lines.push("");
