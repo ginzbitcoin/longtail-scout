@@ -186,6 +186,14 @@ systemctl --user enable --now longtail-scout.service
 # 0 9 * * * cd ~/longtail-scout && /usr/bin/node src/scout.js >> ~/longtail-scout/logs/scout-cron.log 2>&1
 ```
 
+Built to survive a flaky connection to Telegram: every reply is retried
+up to 3 times (1 second, then 2 seconds apart) when a send fails with a
+network error or a 5xx response, so a single dropped connection never
+surfaces as a failed command. The poll loop also rides out Telegram
+outages (it logs the error and retries after 5 seconds), and
+Restart=always brings the process back if it ever exits. Nothing extra
+to configure: the retry lives in src/telegram.js and ships with the code.
+
 ## How CoinGecko API is used
 
 CoinGecko data drives the product. Every figure in the brief comes from
