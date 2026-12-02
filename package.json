@@ -17,7 +17,8 @@
     "test:chat": "node scripts/test-chat.mjs",
     "test:commands": "node scripts/test-commands.mjs",
     "test:commands-live": "node scripts/test-commands-live.mjs",
-    "register:commands": "node scripts/register-commands.mjs"
+    "register:commands": "node scripts/register-commands.mjs",
+    "web": "node src/server.js"
   },
   "type": "module",
   "version": "0.1.0"

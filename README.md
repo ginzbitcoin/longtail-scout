@@ -3,7 +3,7 @@
 A new-pool scout agent for Solana. It screens new pools via the CoinGecko
 onchain API, drops pools with live mint authority, thin liquidity, or
 concentrated holders, and posts a short daily brief with reasons to
-Telegram. Upstage (Solar) writes each verdict in plain language, every
+Telegram. An LLM writes each verdict in plain language, every
 figure linked to the data.
 
 Built for the **Long Tail hackathon** (CoinGecko API x Superteam, AI Agents
@@ -22,8 +22,9 @@ bot needs three keys and a machine to run on.
   (send `/newbot` and follow its questions).
 - A CoinGecko API key (Pro API, Analyst plan or above). The megafilter
   endpoint used by the scout needs the Analyst plan or above.
-- An Upstage API key (Solar) for the plain-language verdicts and chat
-  replies.
+- An API key from an LLM provider with an OpenAI-compatible chat API,
+  for the plain-language verdicts and chat replies. Pick any provider
+  you like and get a key from its console.
 - A machine that stays on if you want the bot 24/7: any VPS or
   always-on computer. The section "Run 24/7 on a VPS" below is the
   hosting guide.
@@ -52,8 +53,11 @@ bot needs three keys and a machine to run on.
      scout brief. Send a message to your bot, then open
      `https://api.telegram.org/bot<your-token>/getUpdates` in a browser
      and read the `chat.id` from the result.
-   - `UPSTAGE_API_KEY`: your Upstage API key, from the Upstage console.
-   - `UPSTAGE_MODEL`: leave the default, `solar-pro-4-260806`.
+   - `LLM_API_KEY`: your LLM provider API key, from your provider's
+     console.
+   - `LLM_BASE_URL`: your provider's chat completions base URL. Leave
+     it unset to use the built-in default.
+   - `LLM_MODEL`: your provider's chat model id.
 
 3. Start the bot:
 
@@ -81,6 +85,50 @@ webhook and no public URL. The daily brief goes to `TELEGRAM_CHAT_ID`,
 and anyone can chat with the bot in their own Telegram chat, each in
 their own language (see `/language`).
 
+## Web
+
+The same scout also runs as a website, no Telegram needed. The page
+shows the latest daily brief and a check form: paste a Solana token
+address and get the same due-diligence memo as `/check`.
+
+```bash
+npm run scout:dry   # generate the first brief (writes logs/scout-<date>.json)
+npm run web         # start the server on http://localhost:3000
+```
+
+Open http://localhost:3000 in a browser. The brief on the page comes
+from the latest scout run log in `logs/`; run the scout (or the daily
+cron) to refresh it. `PORT=4000 npm run web` starts it on another port.
+
+### How the connection works
+
+Your browser talks to your server, and your server talks to CoinGecko
+and your LLM provider. Your API keys stay on the server and never reach
+the browser: the page and the API answers contain only token data, never
+a key. The website needs the CoinGecko key and, for the verdicts, an
+LLM provider key. It does not need the Telegram bot token.
+
+### Run the website on a VPS
+
+Same pattern as the bot: copy the project, fill in `.env` (mode 600),
+and run it as a user service.
+
+```bash
+# on the server, in ~/longtail-scout
+# write ~/.config/systemd/user/longtail-scout-web.service with:
+#   WorkingDirectory=/home/ubuntu/longtail-scout
+#   ExecStart=/usr/bin/node src/server.js
+#   EnvironmentFile=/home/ubuntu/longtail-scout/.env
+#   Restart=always
+systemctl --user daemon-reload
+systemctl --user enable --now longtail-scout-web.service
+# a domain with HTTPS goes through a reverse proxy in front of
+# http://127.0.0.1:3000; no DNS change is made by this repo.
+```
+
+The bot and the website can run side by side on the same server: the
+bot answers on Telegram, the website answers on port 3000.
+
 ## Features
 
 - Daily scout: new Solana pools from the last 24 hours, screened by the
@@ -98,6 +146,8 @@ their own language (see `/language`).
   buy advice and never predicts prices.
 - `/check` memo: the same memo from the command line
   (`node src/check.js <address>`).
+- Website: the same brief and `/check` memo in a browser
+  (`npm run web`, http://localhost:3000, see the Web section).
 - Mover watch ("Why did it move?") is a stretch goal, not built yet.
 
 ## Setup
@@ -111,6 +161,7 @@ npm run scout:dry   # print one brief to the console, no Telegram send
 npm run scout       # send the daily brief to Telegram
 npm run bot         # answer /start, /help, /check in Telegram (long polling)
 npm run bot:once    # process pending updates once, then exit (cron mode)
+npm run web         # start the website on http://localhost:3000
 node src/check.js <solana-token-address>
 npm run test:chat   # simulated chat turns, printed to the console
 ```
@@ -130,8 +181,8 @@ mkdir -p ~/.config/systemd/user
 #   Restart=always
 systemctl --user daemon-reload
 systemctl --user enable --now longtail-scout.service
-# daily brief, 09:00 Asia/Jakarta
-# crontab: TZ=Asia/Jakarta, then
+# daily brief, 09:00 UTC
+# crontab: TZ=UTC, then
 # 0 9 * * * cd ~/longtail-scout && /usr/bin/node src/scout.js >> ~/longtail-scout/logs/scout-cron.log 2>&1
 ```
 
