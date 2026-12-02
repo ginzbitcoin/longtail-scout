@@ -25,6 +25,24 @@ const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const WALLET = "Bj2b8snWGC74RmUEe9VAy5C8Tfs2dtgMfVkK2qFSzvVo";
 const TEST_CHAT_ID = 999999999;
 
+// The /language list, alphabetical by English name.
+const EXPECTED_LIST = [
+  "Arabic - العربية (ar)",
+  "Chinese Simplified - 中文 (zh)",
+  "English (en)",
+  "French - Français (fr)",
+  "German - Deutsch (de)",
+  "Hindi - हिन्दी (hi)",
+  "Indonesian - Bahasa Indonesia (id)",
+  "Italian - Italiano (it)",
+  "Japanese - 日本語 (ja)",
+  "Korean - 한국어 (ko)",
+  "Portuguese - Português (pt)",
+  "Russian - Русский (ru)",
+  "Spanish - Español (es)",
+  "Turkish - Türkçe (tr)",
+];
+
 const results = [];
 function record(label, ok, detail = "") {
   results.push({ label, ok, detail });
@@ -211,6 +229,11 @@ async function main() {
         noArg.includes("Spanish - Español (es)") &&
         getLanguage(TEST_CHAT_ID) === "en",
       noArg.split("\n")[0],
+    );
+    record(
+      "/language no arg list is alphabetical",
+      noArg.split("\n").slice(1).join("\n") === EXPECTED_LIST.join("\n"),
+      noArg.split("\n").slice(1, 3).join(" | "),
     );
     const setId = await dispatchCommand("language", ["Indonesia"], {
       lang: "en",

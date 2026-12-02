@@ -208,6 +208,23 @@ const ctx = { chatId: TEST_CHAT_ID, lang: "en" };
 setLanguage(TEST_CHAT_ID, "id");
 const noArg = await dispatchCommand("language", [], { chatId: TEST_CHAT_ID, lang: "id" });
 check("/language no arg replies list id", noArg.startsWith("Ini bahasa yang saya kuasai") && noArg.includes("Japanese - 日本語 (ja)") && noArg.includes("Spanish - Español (es)"), noArg.split("\n")[0]);
+const EXPECTED_LIST = [
+  "Arabic - العربية (ar)",
+  "Chinese Simplified - 中文 (zh)",
+  "English (en)",
+  "French - Français (fr)",
+  "German - Deutsch (de)",
+  "Hindi - हिन्दी (hi)",
+  "Indonesian - Bahasa Indonesia (id)",
+  "Italian - Italiano (it)",
+  "Japanese - 日本語 (ja)",
+  "Korean - 한국어 (ko)",
+  "Portuguese - Português (pt)",
+  "Russian - Русский (ru)",
+  "Spanish - Español (es)",
+  "Turkish - Türkçe (tr)",
+];
+check("/language list is alphabetical by English name", noArg.split("\n").slice(1).join("\n") === EXPECTED_LIST.join("\n"), noArg.split("\n").slice(1, 3).join(" | "));
 check("/language no arg keeps id", getLanguage(TEST_CHAT_ID) === "id");
 setLanguage(TEST_CHAT_ID, "en");
 const setId = await dispatchCommand("language", ["Indonesia"], ctx);
