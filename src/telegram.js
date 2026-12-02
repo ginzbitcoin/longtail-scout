@@ -22,17 +22,36 @@ export function escapeHtml(value) {
 
 export async function sendMessage({ botToken, chatId, text }) {
   const url = `https://api.telegram.org/bot${botToken}/sendMessage`;
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text,
-      parse_mode: "HTML",
-      disable_web_page_preview: true,
-    }),
+  const htmlBody = JSON.stringify({
+    chat_id: chatId,
+    text,
+    parse_mode: "HTML",
+    disable_web_page_preview: true,
   });
-  if (!response.ok) {
+  // Transient send failures are retried: network drops between the
+  // VPS and api.telegram.org ("fetch failed") and HTTP 5xx, up to 3
+  // attempts total with a 1s then 2s backoff. Without this, one drop
+  // made a command look failed even though it had already run (the
+  // caller reports any send error as a command failure). A 400 is
+  // not retried: the plain-text fallback below handles it. 401/403
+  // and other 4xx fail at once.
+  const RETRY_DELAYS_MS = [1000, 2000];
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  let lastError = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    let response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: htmlBody,
+      });
+    } catch (error) {
+      lastError = error;
+      if (attempt < 3) await sleep(RETRY_DELAYS_MS[attempt - 1]);
+      continue;
+    }
+    if (response.ok) return response.json();
     const body = await response.text().catch(() => "");
     // A 400 here is usually a broken HTML entity in the text. The
     // user must never get silence because of it: retry once as plain
@@ -48,8 +67,16 @@ export async function sendMessage({ botToken, chatId, text }) {
         }),
       });
       if (plain.ok) return plain.json();
+      throw new Error(`Telegram ${response.status}: ${body.slice(0, 200)}`);
+    }
+    if (response.status >= 500 && attempt < 3) {
+      lastError = new Error(
+        `Telegram ${response.status}: ${body.slice(0, 200)}`,
+      );
+      await sleep(RETRY_DELAYS_MS[attempt - 1]);
+      continue;
     }
     throw new Error(`Telegram ${response.status}: ${body.slice(0, 200)}`);
   }
-  return response.json();
+  throw lastError;
 }
