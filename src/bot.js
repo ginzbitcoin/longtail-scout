@@ -253,10 +253,18 @@ export async function handleUpdate(update) {
   }
   // Any other table command: split the arguments on whitespace and run
   // its handler. A handler answers argument problems with its usage.
+  // A handler may return an array of messages (packed parts, like
+  // /newpools): send each part in order, like /help does above.
   const args = parsed.arg ? parsed.arg.split(/\s+/) : [];
   try {
     const reply = await dispatchCommand(parsed.command, args, ctx);
-    await sendMessage({ botToken, chatId, text: reply });
+    if (Array.isArray(reply)) {
+      for (const text of reply) {
+        await sendMessage({ botToken, chatId, text });
+      }
+    } else {
+      await sendMessage({ botToken, chatId, text: reply });
+    }
   } catch (error) {
     await sendMessage({
       botToken,
