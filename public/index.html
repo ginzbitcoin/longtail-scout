@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Longtail Scout</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2em auto; padding: 0 1em; line-height: 1.5; }
+  .card { border: 1px solid #ccc; border-radius: 8px; padding: 1em; margin: 1em 0; }
+  .card h3 { margin: 0 0 0.5em; word-break: break-all; }
+  code { background: #f0f0f0; padding: 0 0.3em; border-radius: 3px; word-break: break-all; }
+  input { width: 100%; max-width: 480px; padding: 0.5em; }
+  button { padding: 0.5em 1em; margin-top: 0.5em; }
+  footer { margin-top: 2em; color: #666; font-size: 0.9em; }
+</style>
+</head>
+<body>
+<h1>Longtail Scout</h1>
+<p>A new-pool scout agent for Solana. It screens new pools via the CoinGecko onchain API, drops pools with live mint authority, thin liquidity, or concentrated holders, and posts a short daily brief.</p>
+
+<h2>Daily brief</h2>
+<p id="brief-status">Loading the latest brief...</p>
+<div id="brief-cards"></div>
+
+<h2>Check a token</h2>
+<p>Paste a Solana token address for the same due-diligence memo as <code>/check</code>.</p>
+<form id="check-form">
+  <input id="address" type="text" placeholder="Solana token address" autocomplete="off" spellcheck="false">
+  <br>
+  <button type="submit">Check</button>
+</form>
+<p id="check-status"></p>
+<div id="memo"></div>
+
+<footer>Powered by CoinGecko<br>Data by CoinGecko API</footer>
+
+<script>
+  // The brief cards are rendered with textContent only, so a token name
+  // from the API can never inject HTML. The memo comes from the server
+  // as pre-escaped HTML (src/memo.js escapes every dynamic value with
+  // escapeHtml), so innerHTML is safe for that one block.
+  const fmtUsd = (v) => (v === null || v === undefined ? "no data" : "$" + Math.round(v).toLocaleString("en-US"));
+  const fmtPrice = (v) => (v === null || v === undefined ? "no data" : "$" + Number(v).toPrecision(3));
+  const fmtPct = (v) => (v === null || v === undefined ? "no data" : Number(v).toFixed(1) + "%");
+
+  function el(tag, text) {
+    const node = document.createElement(tag);
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  async function loadBrief() {
+    const status = document.getElementById("brief-status");
+    const wrap = document.getElementById("brief-cards");
+    try {
+      const res = await fetch("/api/brief");
+      const data = await res.json();
+      if (!data.coins || data.coins.length === 0) {
+        status.textContent = data.note || "No brief available yet.";
+        return;
+      }
+      const when = data.at ? new Date(data.at).toLocaleString() : "";
+      status.textContent = "Latest brief" + (when ? " (" + when + ")" : "") + ": " + data.counts.passed + " of " + data.counts.total + " screened pools passed.";
+      for (const coin of data.coins) {
+        const card = el("div");
+        card.className = "card";
+        card.appendChild(el("h3", coin.name + " (" + coin.tokenAddress + ")"));
+        card.appendChild(el("p", "Price: " + fmtPrice(coin.priceUsd)));
+        card.appendChild(el("p", "24h change: " + fmtPct(coin.priceChange24hPct)));
+        const hasMc = coin.marketCapUsd !== null && coin.marketCapUsd !== undefined;
+        const mcValue = hasMc ? coin.marketCapUsd : coin.fdvUsd;
+        const mcLabel = hasMc ? "Market cap" : "FDV";
+        card.appendChild(el("p", mcLabel + ": " + fmtUsd(mcValue)));
+        card.appendChild(el("p", "Liquidity: " + fmtUsd(coin.reserveUsd)));
+        if (coin.poolAddress) {
+          const p = el("p");
+          const a = el("a", "View pool on GeckoTerminal");
+          a.href = "https://www.geckoterminal.com/solana/pools/" + coin.poolAddress;
+          a.target = "_blank";
+          a.rel = "noopener";
+          p.appendChild(a);
+          card.appendChild(p);
+        }
+        if (coin.verdict) card.appendChild(el("p", coin.verdict));
+        wrap.appendChild(card);
+      }
+    } catch (e) {
+      status.textContent = "Could not load the brief: " + e.message;
+    }
+  }
+
+  document.getElementById("check-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const address = document.getElementById("address").value.trim();
+    const status = document.getElementById("check-status");
+    const memo = document.getElementById("memo");
+    memo.innerHTML = "";
+    if (!address) { status.textContent = "Paste a Solana token address first."; return; }
+    status.textContent = "Checking...";
+    try {
+      const res = await fetch("/api/check?address=" + encodeURIComponent(address));
+      const data = await res.json();
+      if (!res.ok) { status.textContent = data.error || "Check failed."; return; }
+      status.textContent = "";
+      memo.innerHTML = data.memoHtml;
+    } catch (e) {
+      status.textContent = "Check failed: " + e.message;
+    }
+  });
+
+  loadBrief();
+</script>
+</body>
+</html>

@@ -380,8 +380,8 @@ check("follow-up test chat removed from language store", getLanguage(TEST_CHAT_I
 // 7c. Generalization: last-token memory, chat context, pending-command
 // follow-up. The stub answers CoinGecko token calls with one canned
 // token (Test Token / TEST, mint and freeze off, GT 75.5, top-10 12.3%)
-// and Upstage with one canned verdict and one canned chat reply, and
-// captures the system prompt sent to Upstage so the chat context can
+// and the LLM with one canned verdict and one canned chat reply, and
+// captures the system prompt sent to the LLM so the chat context can
 // be verified directly.
 const ADDR_A = "4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump";
 const ADDR_B = "B2HU7PEkoKmhkMhfZa5tFN3YJdwLeLq6Fg85saoo111";
@@ -401,7 +401,7 @@ globalThis.fetch = async (url, options) => {
       text: async () => "",
     };
   }
-  if (u.includes("api.upstage.ai")) {
+  if (u.includes("/chat/completions")) {
     try {
       const body = JSON.parse(options?.body ?? "{}");
       lastSystemPrompt =
@@ -540,7 +540,7 @@ check(
 );
 clearLastToken(TEST_CHAT_ID);
 // (a) After a token memo for A, "is it safe?" is answered about A:
-// /tokeninfo records the last token, and the Upstage system prompt
+// /tokeninfo records the last token, and the LLM system prompt
 // for the follow-up question contains A's address and name.
 sent = await sendTestUpdate(`/tokeninfo ${ADDR_A}`);
 check(

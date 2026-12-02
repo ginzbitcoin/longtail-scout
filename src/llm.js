@@ -1,26 +1,29 @@
-// Upstage chat completions client (Solar). Writes each verdict in plain
-// language from structured CoinGecko data. The model never invents figures:
-// the prompt hands it the data and forbids adding numbers.
-// Base: https://api.upstage.ai/v1
+// Generic LLM chat completions client (OpenAI-compatible API). Writes
+// each verdict in plain language from structured CoinGecko data. The
+// model never invents figures: the prompt hands it the data and forbids
+// adding numbers.
+// Default endpoint: https://api.upstage.ai/v1 (Upstage's chat API). Any
+// OpenAI-compatible provider works by setting LLM_BASE_URL, LLM_API_KEY,
+// and LLM_MODEL in .env (see .env.example).
 import { config } from "./config.js";
 import { languageName, t } from "./i18n.js";
 
-const BASE = "https://api.upstage.ai/v1/chat/completions";
+const BASE = `${config.llmBaseUrl.replace(/\/+$/, "")}/chat/completions`;
 
 async function chatCompletions({ system, user }) {
-  if (!config.upstageApiKey) {
+  if (!config.llmApiKey) {
     throw new Error(
-      "Missing UPSTAGE_API_KEY. Set it in .env to enable verdicts.",
+      "Missing LLM_API_KEY. Set it in .env to enable verdicts.",
     );
   }
   const response = await fetch(BASE, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${config.upstageApiKey}`,
+      Authorization: `Bearer ${config.llmApiKey}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: config.upstageModel,
+      model: config.llmModel,
       messages: [
         { role: "system", content: system },
         { role: "user", content: user },
@@ -29,7 +32,7 @@ async function chatCompletions({ system, user }) {
   });
   if (!response.ok) {
     const body = await response.text().catch(() => "");
-    throw new Error(`Upstage ${response.status}: ${body.slice(0, 200)}`);
+    throw new Error(`LLM ${response.status}: ${body.slice(0, 200)}`);
   }
   const payload = await response.json();
   return payload?.choices?.[0]?.message?.content?.trim() ?? "";

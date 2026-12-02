@@ -6,7 +6,7 @@
 //    A flag that cannot be read is "unknown": the pool is NOT silently
 //    passed as clean, it goes to a separate review list. Holder data lags
 //    for tokens created minutes ago (top_holders can return empty).
-// 4. Upstage writes a short verdict per passing pool from the data only.
+// 4. An LLM writes a short verdict per passing pool from the data only.
 // 5. Post the brief to Telegram, or print it in dry-run mode.
 // A JSON log of every run is written to logs/ so every figure in the
 // brief can be traced back to the data behind it.
@@ -21,7 +21,7 @@ import {
   securityFlags,
   top10Share,
 } from "./coingecko.js";
-import { writeVerdict } from "./upstage.js";
+import { writeVerdict } from "./llm.js";
 import { sendMessage, escapeHtml } from "./telegram.js";
 import { round1, roundSig3, roundUsd } from "./format.js";
 import { coinCard } from "./cards.js";
@@ -183,7 +183,7 @@ async function main() {
   const shown = ranked.slice(0, MAX_PASSED);
   for (const item of shown) {
     let verdict = "";
-    if (config.upstageApiKey) {
+    if (config.llmApiKey) {
       try {
         verdict = await writeVerdict({
           title: `Pool ${item.name} (${item.tokenAddress})`,

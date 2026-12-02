@@ -1,5 +1,5 @@
 // Live tests for every slash command, run through the transient test
-// driver (vault surrogates for the CoinGecko + Upstage keys):
+// driver (vault surrogates for the CoinGecko + LLM keys):
 //   python3 /tmp/run-handler-test.py node scripts/test-commands-live.mjs
 // One endpoint failing on a valid call is recorded and the run goes
 // on; it does not block the whole build. The script exits 1 when any
