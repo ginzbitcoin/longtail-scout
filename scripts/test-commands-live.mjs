@@ -1,0 +1,290 @@
+// Live tests for every slash command, run through the transient test
+// driver (vault surrogates for the CoinGecko + Upstage keys):
+//   python3 /tmp/run-handler-test.py node scripts/test-commands-live.mjs
+// One endpoint failing on a valid call is recorded and the run goes
+// on; it does not block the whole build. The script exits 1 when any
+// test failed, so the failure list is visible in the output.
+// The Telegram menu registration is NOT tested here: it needs the real
+// bot token, which the driver deliberately does not provide. The VPS
+// service registers the menu on startup instead.
+import { readFileSync, writeFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  dispatchCommand,
+  helpMessages,
+  helpForCommand,
+} from "../src/commands.js";
+import { handleChatText } from "../src/chat.js";
+import { buildCheckMemo } from "../src/memo.js";
+import { getLanguage, setLanguage, t } from "../src/i18n.js";
+
+const VIDA = "4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump";
+const VIDA_POOL = "CMUtVQkd96VqPWkpLKSXe2jacxemRTH5YKk54q3t1Zog";
+const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const WALLET = "Bj2b8snWGC74RmUEe9VAy5C8Tfs2dtgMfVkK2qFSzvVo";
+const TEST_CHAT_ID = 999999999;
+
+const results = [];
+function record(label, ok, detail = "") {
+  results.push({ label, ok, detail });
+  const excerpt = String(detail).replace(/\n/g, " | ").slice(0, 160);
+  console.log(`${ok ? "PASS" : "FAIL"} ${label}${excerpt ? ` :: ${excerpt}` : ""}`);
+}
+
+// A reply passes when it is a real answer, not an error wrapper.
+// "No recent trades" and similar empty states are valid answers:
+// the endpoint worked, the data is just empty.
+function isAnswer(reply) {
+  return (
+    typeof reply === "string" &&
+    reply.length > 0 &&
+    !reply.startsWith("Could not") &&
+    !reply.includes("Could not run")
+  );
+}
+
+async function cmd(label, name, args, lang = "en") {
+  try {
+    const reply = await dispatchCommand(name, args, {
+      lang,
+      chatId: TEST_CHAT_ID,
+    });
+    record(label, isAnswer(reply), reply);
+  } catch (error) {
+    record(label, false, `threw: ${error.message}`);
+  }
+}
+
+async function main() {
+  // --- /help, both languages ---
+  for (const lang of ["en", "id"]) {
+    const messages = helpMessages(lang);
+    const sizes = messages.map((m) => m.length).join("+");
+    record(
+      `/help ${lang}`,
+      messages.length >= 2 &&
+        messages.length <= 6 &&
+        messages.every((m) => m.length <= 4000),
+      `${messages.length} messages, sizes ${sizes}`,
+    );
+  }
+  record(
+    "/help price detail",
+    helpForCommand("price", "en").includes("/simple/price"),
+    helpForCommand("price", "en").split("\n").slice(0, 2).join(" | "),
+  );
+
+  // --- Representative command set (one live call per command) ---
+  await cmd("/price solana", "price", ["solana"]);
+  await cmd("/price solana eur", "price", ["solana", "eur"]);
+  await cmd("/tokenprice solana USDC", "tokenprice", ["solana", USDC]);
+  await cmd("/currencies", "currencies", []);
+  await cmd("/coins", "coins", []);
+  await cmd("/coin solana", "coin", ["solana"]);
+  await cmd("/tickers solana", "tickers", ["solana"]);
+  await cmd("/history solana 30-11-2026", "history", ["solana", "30-11-2026"]);
+  await cmd("/chart solana", "chart", ["solana"]);
+  await cmd("/chartrange solana", "chartrange", ["solana", "2026-11-01", "2026-12-01"]);
+  await cmd("/ohlc solana", "ohlc", ["solana"]);
+  await cmd("/contract solana USDC", "contract", ["solana", USDC]);
+  await cmd("/contractchart solana USDC", "contractchart", ["solana", USDC]);
+  await cmd("/search solana", "search", ["solana"]);
+  await cmd("/trending", "trending", []);
+  await cmd("/categories", "categories", []);
+  await cmd("/categorylist", "categorylist", []);
+  await cmd("/platforms", "platforms", []);
+  await cmd("/global", "global", []);
+  await cmd("/defi", "defi", []);
+  await cmd("/exchanges", "exchanges", []);
+  await cmd("/exchangelist", "exchangelist", []);
+  await cmd("/exchange binance", "exchange", ["binance"]);
+  await cmd("/exchangetickers binance", "exchangetickers", ["binance"]);
+  await cmd("/derivatives", "derivatives", []);
+  await cmd("/nfts", "nfts", []);
+  await cmd("/nft cryptopunks", "nft", ["cryptopunks"]);
+  await cmd("/networks", "networks", []);
+  await cmd("/ontokenprice solana VIDA,USDC", "ontokenprice", ["solana", `${VIDA},${USDC}`]);
+  await cmd("/ontoken VIDA", "ontoken", [VIDA]);
+  await cmd("/tokeninfo VIDA", "tokeninfo", [VIDA]);
+  await cmd("/holders VIDA", "holders", [VIDA]);
+  await cmd("/toptraders VIDA", "toptraders", [VIDA]);
+  await cmd("/pool VIDA pool", "pool", [VIDA_POOL]);
+  await cmd("/ohlcv VIDA pool", "ohlcv", [VIDA_POOL]);
+  await cmd("/pooltrades VIDA pool", "pooltrades", [VIDA_POOL]);
+  await cmd("/tokentrades VIDA", "tokentrades", [VIDA]);
+  await cmd("/newpools", "newpools", []);
+  await cmd("/trendingpools", "trendingpools", []);
+  await cmd("/gainers", "gainers", []);
+  await cmd("/megafilter", "megafilter", []);
+  await cmd("/searchpools VIDA", "searchpools", ["VIDA"]);
+  await cmd("/onchaincategories", "onchaincategories", []);
+  await cmd("/wallet user wallet", "wallet", [WALLET]);
+  await cmd("/pnl user wallet", "pnl", [WALLET]);
+  await cmd("/wallettrades solana wallet", "wallettrades", ["solana", WALLET]);
+  await cmd("/wallettransfers solana wallet", "wallettransfers", ["solana", WALLET]);
+
+  // --- /check regression: memo format unchanged, both languages ---
+  for (const lang of ["en", "id"]) {
+    try {
+      const memo = await buildCheckMemo(VIDA, lang);
+      const label = lang === "en" ? "GT score" : "Skor GT";
+      record(
+        `/check VIDA memo ${lang}`,
+        memo.includes(`<code>${VIDA}</code>`) &&
+          memo.includes("Powered by CoinGecko") &&
+          memo.includes(label),
+        memo.split("\n").slice(0, 3).join(" | "),
+      );
+    } catch (error) {
+      record(`/check VIDA memo ${lang}`, false, `threw: ${error.message}`);
+    }
+  }
+
+  // --- Free-text "Who are you?", both languages ---
+  for (const lang of ["en", "id"]) {
+    try {
+      const reply = await handleChatText("Who are you?", lang);
+      record(
+        `free-text "Who are you?" ${lang}`,
+        reply.endsWith(t("help.pointer", lang)) || reply.includes("/help"),
+        reply,
+      );
+    } catch (error) {
+      record(`free-text "Who are you?" ${lang}`, false, `threw: ${error.message}`);
+    }
+  }
+
+  // --- Free-text chat routing (the 12:51 PM WIB bug) ---
+  // Capability/news questions must be answered conversationally, never
+  // with "could not find a Solana pool", and must end with the /help
+  // pointer (or mention /help). A real token name still routes to the memo.
+  const chatCases = [
+    { text: "Apalagi yang bisa kamu lakukan", lang: "id" },
+    { text: "Apa kamu bisa memberikan saya news terbaru?", lang: "id" },
+    { text: "Who are you?", lang: "en" },
+    { text: "What can you do?", lang: "en" },
+  ];
+  for (const c of chatCases) {
+    try {
+      const reply = await handleChatText(c.text, c.lang);
+      const hasPointer =
+        reply.endsWith(t("help.pointer", c.lang)) || reply.includes("/help");
+      const clean =
+        !reply.includes("could not find a Solana pool") &&
+        !reply.includes("tidak menemukan pool Solana");
+      record(
+        `free-text "${c.text}" ${c.lang}`,
+        clean && hasPointer,
+        reply,
+      );
+    } catch (error) {
+      record(`free-text "${c.text}" ${c.lang}`, false, `threw: ${error.message}`);
+    }
+  }
+  try {
+    const vidaChat = await handleChatText("VIDA", "en");
+    // The live search top hit for "VIDA" changes over time (VIDA vs
+    // VIDACOIN): what matters is the routing, that the answer is a
+    // memo for a real token, not a "could not find" reply.
+    record(
+      'free-text "VIDA" routes to memo',
+      vidaChat.includes("Contract: <code>") &&
+        vidaChat.includes("Powered by CoinGecko") &&
+        !vidaChat.includes("could not find a Solana pool"),
+      vidaChat.split("\n").slice(0, 2).join(" | "),
+    );
+  } catch (error) {
+    record('free-text "VIDA" routes to memo', false, `threw: ${error.message}`);
+  }
+
+  // --- /language flows, live ---
+  try {
+    const noArg = await dispatchCommand("language", [], {
+      lang: "en",
+      chatId: TEST_CHAT_ID,
+    });
+    record(
+      "/language no arg shows list, keeps en",
+      noArg.startsWith("Here are the languages I speak.") &&
+        noArg.includes("Japanese - 日本語 (ja)") &&
+        noArg.includes("Spanish - Español (es)") &&
+        getLanguage(TEST_CHAT_ID) === "en",
+      noArg.split("\n")[0],
+    );
+    const setId = await dispatchCommand("language", ["Indonesia"], {
+      lang: "en",
+      chatId: TEST_CHAT_ID,
+    });
+    record(
+      "/language Indonesia",
+      setId.includes("Bahasa Indonesia") && getLanguage(TEST_CHAT_ID) === "id",
+      setId,
+    );
+    const helpId = helpMessages("id")[0];
+    record(
+      "/help after /language Indonesia",
+      helpId.includes("Halo") && !helpId.includes("Hello"),
+      helpId.split("\n").slice(0, 2).join(" | "),
+    );
+    const chatId = await handleChatText("Who are you?", "id");
+    record(
+      'free-text "Who are you?" after /language Indonesia',
+      chatId.endsWith(t("help.pointer", "id")),
+      chatId,
+    );
+    const setEn = await dispatchCommand("language", ["English"], {
+      lang: "id",
+      chatId: TEST_CHAT_ID,
+    });
+    record(
+      "/language English",
+      setEn.includes("Language set to English") && getLanguage(TEST_CHAT_ID) === "en",
+      setEn,
+    );
+    const bad = await dispatchCommand("language", ["xyz"], {
+      lang: "en",
+      chatId: TEST_CHAT_ID,
+    });
+    record(
+      "/language xyz list",
+      bad.startsWith("Here are the languages I speak.") &&
+        bad.includes("Spanish - Español (es)") &&
+        bad.includes("Italian - Italiano (it)") &&
+        getLanguage(TEST_CHAT_ID) === "en",
+      bad.split("\n")[0],
+    );
+  } catch (error) {
+    record("/language flows", false, `threw: ${error.message}`);
+  } finally {
+    // Remove the throwaway test chat from the store.
+    try {
+      const langFile = join(
+        dirname(fileURLToPath(import.meta.url)),
+        "..",
+        "logs",
+        "chat-languages.json",
+      );
+      const data = JSON.parse(readFileSync(langFile, "utf8"));
+      delete data[String(TEST_CHAT_ID)];
+      writeFileSync(langFile, JSON.stringify(data, null, 2));
+    } catch {
+      // No file yet, or nothing to remove.
+    }
+  }
+
+  const failed = results.filter((r) => !r.ok);
+  console.log(
+    `\n${results.length - failed.length}/${results.length} live tests passed.`,
+  );
+  if (failed.length > 0) {
+    console.log("Failed:");
+    for (const f of failed) console.log(`- ${f.label} :: ${f.detail}`);
+    process.exit(1);
+  }
+}
+
+main().catch((error) => {
+  console.error(`Live test harness failed: ${error.message}`);
+  process.exit(1);
+});
