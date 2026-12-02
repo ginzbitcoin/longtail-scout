@@ -184,7 +184,15 @@ export async function handleUpdate(update) {
       }, 4000);
       const reply = await handleChatText(message.text, lang, chatId);
       stopTyping();
-      await sendMessage({ botToken, chatId, text: reply });
+      // A list route (like the /newpools intent) returns packed message
+      // parts, an array: send each part in order, like the slash path.
+      if (Array.isArray(reply)) {
+        for (const text of reply) {
+          await sendMessage({ botToken, chatId, text });
+        }
+      } else {
+        await sendMessage({ botToken, chatId, text: reply });
+      }
     } catch (error) {
       stopTyping();
       await sendMessage({
