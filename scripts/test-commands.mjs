@@ -23,7 +23,7 @@ import {
   resolveLanguageFollowUp,
   resolvePendingCommand,
 } from "../src/bot.js";
-import { withHelpPointer, routeChatText, chatSystemPrompt, isAboutLastToken } from "../src/chat.js";
+import { withHelpPointer, routeChatText, handleChatText, chatSystemPrompt, isAboutLastToken } from "../src/chat.js";
 import {
   t,
   normalizeLanguage,
@@ -714,6 +714,30 @@ const routeCases = [
   ["Solana", "token"],
   ["berikan saya data akurat token yang naik", "gainers"],
   ["show me the top rising tokens", "gainers"],
+  // 10c. List intents run the lists, never the LLM: the screenshot
+  // case (Indonesian "terbaru"), the English newest phrasings, and
+  // one more language each. A newest word without a pool/list word
+  // stays chat ("the latest news"), and a rising word still wins
+  // gainers when both appear.
+  ["bisa saya lihat daftar pool solana terbaru?", "newpools"],
+  ["daftar pool terbaru", "newpools"],
+  ["newest Solana pools", "newpools"],
+  ["show me the latest pools", "newpools"],
+  ["show me the new pools", "newpools"],
+  ["¿cuáles son los pools más recientes?", "newpools"],
+  ["montre-moi les pools les plus récents", "newpools"],
+  ["neueste Solana Pools", "newpools"],
+  ["новые пулы Solana", "newpools"],
+  ["最新的 Solana 资金池", "newpools"],
+  ["最新のSolanaプール", "newpools"],
+  ["list top rising Solana pools", "gainers"],
+  ["daftar pool naik 24 jam", "gainers"],
+  ["pool yang naik paling", "gainers"],
+  ["les pools en hausse", "gainers"],
+  ["pool terbaru yang paling naik", "gainers"],
+  ["the purpose?", "chat"],
+  ["what is /megafilter", "command"],
+  ["show me the latest tokens", "chat"],
   ["4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump", "address"],
   ["", "chat"],
   // 10b. Command questions route to "command", never to the LLM:
@@ -772,6 +796,7 @@ function stubListPools() {
       market_cap_usd: "1000000",
       reserve_in_usd: "50000",
       price_change_percentage: { h24: "3.2" },
+      transactions: { h24: { buys: "50", sells: "40" } },
     },
     relationships: { base_token: { data: { id: `solana_${addr}` } } },
   }));
@@ -797,6 +822,13 @@ globalThis.fetch = async (url, options) => {
     };
   }
   if (u.includes("/onchain/networks/solana/trending_pools")) {
+    return {
+      ok: true,
+      json: async () => ({ data: stubListPools() }),
+      text: async () => "",
+    };
+  }
+  if (u.includes("/onchain/networks/solana/new_pools")) {
     return {
       ok: true,
       json: async () => ({ data: stubListPools() }),
@@ -900,6 +932,7 @@ function countMemos(joined) {
 }
 check("list memo: no last token before", getLastToken(TEST_CHAT_ID) === null);
 for (const [name, args, header] of [
+  ["newpools", [], "New Solana pools:"],
   ["trendingpools", [], "Trending Solana pools:"],
   ["megafilter", [], "New Solana pools, megafilter (last 24h, reserve $10k+):"],
   ["searchpools", ["TEST"], 'Pools matching "TEST":'],
@@ -941,7 +974,7 @@ check(
   String(emptyReply).slice(0, 80),
 );
 emptyMegafilter = false;
-for (const name of ["trendingpools", "megafilter", "searchpools"]) {
+for (const name of ["newpools", "trendingpools", "megafilter", "searchpools"]) {
   check(
     `/help ${name} en mentions full memo`,
     helpForCommand(name, "en").includes("full due-diligence memo"),
@@ -951,6 +984,45 @@ for (const name of ["trendingpools", "megafilter", "searchpools"]) {
     helpForCommand(name, "id").includes("memo uji tuntas lengkap"),
   );
 }
+// 11b. The free-text list intents run the lists end to end: the
+// Indonesian screenshot message runs /newpools (packed memos, top 5
+// only, no last-token side effect), and the rising phrasing runs the
+// gainers list.
+check("chat newpools: no last token before", getLastToken(TEST_CHAT_ID) === null);
+const chatNewPools = await handleChatText(
+  "bisa saya lihat daftar pool solana terbaru?",
+  "id",
+  TEST_CHAT_ID,
+);
+const chatNewPoolsParts = Array.isArray(chatNewPools) ? chatNewPools : [chatNewPools];
+check(
+  "chat newpools: packed messages",
+  Array.isArray(chatNewPools) &&
+    chatNewPoolsParts.every((p) => p.length > 0 && p.length <= 4000),
+  `${chatNewPoolsParts.length} messages`,
+);
+check(
+  "chat newpools: keeps id header",
+  chatNewPoolsParts[0].startsWith("Pool Solana baru:"),
+  chatNewPoolsParts[0].slice(0, 60),
+);
+check(
+  "chat newpools: top 5 only",
+  !chatNewPoolsParts.join("\n").includes(LIST_ADDRS[5]),
+  "6th pool cut",
+);
+check("chat newpools: no last token after", getLastToken(TEST_CHAT_ID) === null);
+const chatGainers = await handleChatText(
+  "list top rising Solana pools",
+  "en",
+  TEST_CHAT_ID,
+);
+check(
+  "chat gainers: keeps header",
+  typeof chatGainers === "string" &&
+    chatGainers.startsWith("Top rising Solana pools, last 24 hours:"),
+  String(chatGainers).slice(0, 80),
+);
 globalThis.fetch = realFetch11;
 
 if (failures > 0) {

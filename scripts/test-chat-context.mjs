@@ -53,6 +53,38 @@ try {
     safeReply.includes("VIDA"),
     safeReply.slice(0, 200),
   );
+  // List intents run the lists, never the LLM: the Indonesian
+  // screenshot message runs /newpools (packed memos, or the empty-list
+  // line when no new pool exists), and the rising phrasing runs the
+  // gainers list (or its empty-list line when nothing passes).
+  const newPoolsReply = await handleChatText(
+    "bisa saya lihat daftar pool solana terbaru?",
+    "id",
+    TEST_CHAT_ID,
+  );
+  const newPoolsParts = Array.isArray(newPoolsReply)
+    ? newPoolsReply
+    : [newPoolsReply];
+  check(
+    "live route: newest-pools request runs /newpools",
+    newPoolsParts[0].startsWith("Pool Solana baru:") ||
+      String(newPoolsReply).includes("Tidak ada pool Solana baru saat ini."),
+    String(newPoolsParts[0]).slice(0, 80),
+  );
+  const gainersReply = await handleChatText(
+    "list top rising Solana pools",
+    "en",
+    TEST_CHAT_ID,
+  );
+  check(
+    "live route: rising-pools request runs gainers",
+    typeof gainersReply === "string" &&
+      (gainersReply.startsWith("Top rising Solana pools, last 24 hours:") ||
+        gainersReply.includes(
+          "No rising Solana pool passed the sanity check",
+        )),
+    String(gainersReply).slice(0, 80),
+  );
 } finally {
   clearLastToken(TEST_CHAT_ID);
 }
