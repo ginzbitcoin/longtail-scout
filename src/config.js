@@ -30,15 +30,21 @@ function required(name) {
   return value;
 }
 
-function optional(name, fallback = "") {
-  return process.env[name] ?? fallback;
-}
-
 export const config = {
   coingeckoApiKey: required("COINGECKO_API_KEY"),
   telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || "",
   telegramChatId: process.env.TELEGRAM_CHAT_ID || "",
-  upstageApiKey: process.env.UPSTAGE_API_KEY || "",
-  upstageModel: optional("UPSTAGE_MODEL", "solar-pro-4-260806"),
+  // Generic LLM provider (OpenAI-compatible chat API). The LLM_* vars
+  // win when set; otherwise the older UPSTAGE_* vars are used, so an
+  // existing .env keeps working unchanged. Empty values fall through
+  // to the next source (an empty string in .env must not win).
+  llmApiKey:
+    process.env.LLM_API_KEY || process.env.UPSTAGE_API_KEY || "",
+  llmBaseUrl:
+    process.env.LLM_BASE_URL || "https://api.upstage.ai/v1",
+  llmModel:
+    process.env.LLM_MODEL ||
+    process.env.UPSTAGE_MODEL ||
+    "solar-pro-4-260806",
   dryRun: process.env.DRY_RUN === "1" || process.argv.includes("--dry-run"),
 };

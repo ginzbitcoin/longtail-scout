@@ -1,6 +1,6 @@
 // Memo engine shared by the CLI (src/check.js) and the Telegram bot
 // (src/bot.js). Builds one due-diligence memo for a Solana token address:
-// token info + token metadata (/info) + top holders, then Upstage writes
+// token info + token metadata (/info) + top holders, then an LLM writes
 // a short memo from the data only.
 import { config } from "./config.js";
 import {
@@ -10,7 +10,7 @@ import {
   securityFlags,
   top10Share,
 } from "./coingecko.js";
-import { writeVerdict } from "./upstage.js";
+import { writeVerdict } from "./llm.js";
 import { escapeHtml } from "./telegram.js";
 import { fmtPct, fmtPrice, fmtScore, fmtUsd, round1, roundSig3, roundUsd } from "./format.js";
 import { t, setLastToken } from "./i18n.js";
@@ -121,7 +121,7 @@ export async function buildCheckMemo(address, lang = "en", opts = {}) {
   }
 
   let memo = "";
-  if (config.upstageApiKey) {
+  if (config.llmApiKey) {
     memo = await writeVerdict({
       title: `Due-diligence memo for ${data.name} (${address})`,
       data,

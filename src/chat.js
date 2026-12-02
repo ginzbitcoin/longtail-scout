@@ -5,7 +5,7 @@
 // 2. a rising/gainers question -> the top gainers list (cards, no verdict).
 // 3. a single token name or symbol -> pool search, then the memo on the
 //    top hit (the memo header names the token actually checked).
-// 4. anything else -> Upstage answers in plain words from a system prompt
+// 4. anything else -> the LLM answers in plain words from a system prompt
 //    that states what the bot can and cannot do.
 // The token-name route is deliberately narrow: a real token name is
 // short (at most 2 words, at most 20 characters), has no question mark
@@ -24,7 +24,7 @@ import {
   securityFlags,
 } from "./coingecko.js";
 import { buildCheckMemo } from "./memo.js";
-import { chatReply } from "./upstage.js";
+import { chatReply } from "./llm.js";
 import { coinCard, joinCards } from "./cards.js";
 import { escapeHtml } from "./telegram.js";
 import { t, languageName, getLastToken } from "./i18n.js";
@@ -227,7 +227,7 @@ export async function chatSystemPrompt(lang = "en", chatId = null) {
   return `${base}\n\n${about} Current CoinGecko data, live: ${figures.join(", ")}. Use only these figures; if a figure is missing here, say you do not have it.`;
 }
 
-// Pointer appended to free-text chat answers (Upstage fallback only,
+// Pointer appended to free-text chat answers (LLM fallback only,
 // never to memos, cards, or /help itself): it tells the user where the
 // full command tutorial lives. Skipped when the reply already mentions
 // /help. Renders in the chat's language.
