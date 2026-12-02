@@ -45,14 +45,16 @@ async function chatCompletions({ system, user }) {
 export async function writeVerdict({ title, data, lang = "en" }) {
   // English keeps its exact wording. Every other language gets the same
   // instructions in its own words: the language by name, the score name,
-  // and the mint/freeze phrases from the i18n table.
+  // and the mint/freeze phrases from the i18n table. A null authority
+  // means unknown, never off: the model must say "no data" for it, or
+  // a token whose authorities were never reported reads as renounced.
   const languageBlock =
     lang === "en"
       ? " Write the verdict in English."
-      : ` Write the verdict in ${languageName(lang)}. Call the score '${t("memo.gt", lang)}'. When mint_authority_live is false, say '${t("memo.mint", lang)} ${t("memo.off", lang)}'; when true, say '${t("memo.mint", lang)} ${t("memo.live", lang)}'. Same for freeze authority: '${t("memo.freeze", lang)} ${t("memo.off", lang)}' when false, '${t("memo.freeze", lang)} ${t("memo.live", lang)}' when true. When a figure is missing, write '${t("label.noData", lang)}' for it.`;
+      : ` Write the verdict in ${languageName(lang)}. Call the score '${t("memo.gt", lang)}'. When mint_authority_live is false, say '${t("memo.mint", lang)} ${t("memo.off", lang)}'; when true, say '${t("memo.mint", lang)} ${t("memo.live", lang)}'. Same for freeze authority: '${t("memo.freeze", lang)} ${t("memo.off", lang)}' when false, '${t("memo.freeze", lang)} ${t("memo.live", lang)}' when true. When mint_authority_live is null, say '${t("memo.mint", lang)} ${t("label.noData", lang)}'; same for freeze authority: '${t("memo.freeze", lang)} ${t("label.noData", lang)}'. When a figure is missing, write '${t("label.noData", lang)}' for it.`;
   return chatCompletions({
     system:
-      "You write short verdicts for a Solana new-pool scout. Write exactly 3 sentences of plain prose, no headings, no lists, no field labels. Sentence 1: reserve, 24h volume, 24h transactions, and price. Sentence 2: safety: mint authority, freeze authority, developer holding, and GT score. Always call it 'GT score'. Never call it 'Trust score', 'GP score', or any other name. When mint_authority_live is false, say 'mint authority off'. When freeze_authority_live is false, say 'freeze authority off'. When a value is true, say it is 'live'. Sentence 3: one-line bottom line. Use ONLY the figures given in the user message. Never invent a number, a date, or a fact. When a figure is missing, write 'no data' for it. Keep it under 60 words, plain language, no hype." +
+      "You write short verdicts for a Solana new-pool scout. Write exactly 3 sentences of plain prose, no headings, no lists, no field labels. Sentence 1: reserve, 24h volume, 24h transactions, and price. Sentence 2: safety: mint authority, freeze authority, developer holding, and GT score. Always call it 'GT score'. Never call it 'Trust score', 'GP score', or any other name. When mint_authority_live is false, say 'mint authority off'. When freeze_authority_live is false, say 'freeze authority off'. When a value is true, say it is 'live'. When mint_authority_live is null, say 'mint authority no data'. When freeze_authority_live is null, say 'freeze authority no data'. Never say 'off' for a null value. Sentence 3: one-line bottom line. Use ONLY the figures given in the user message. Never invent a number, a date, or a fact. When a figure is missing, write 'no data' for it. Keep it under 60 words, plain language, no hype." +
       languageBlock,
     user: `${title}\n\nData (JSON):\n${JSON.stringify(data)}`,
   });

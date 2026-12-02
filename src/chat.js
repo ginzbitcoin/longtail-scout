@@ -5,7 +5,8 @@
 // 2. a question about a slash command ("/<word>" plus question intent,
 //    in any language) -> the command's explanation with usage and
 //    example, straight from the COMMANDS table, never the model.
-// 3. a rising/gainers question -> the top gainers list (cards, no verdict).
+// 3. a rising/gainers question -> the top gainers list, full memos
+//    through the shared poolsToMemos renderer in src/memo.js.
 // 4. a newest-pools question ("terbaru", "newest", "latest" plus a
 //    pool/list word, in any language) -> the /newpools list, full memos.
 // 5. a single token name or symbol -> pool search, then the memo on the
@@ -29,10 +30,9 @@ import {
   securityFlags,
 } from "./coingecko.js";
 import { fmtPrice } from "./format.js";
-import { buildCheckMemo } from "./memo.js";
+import { buildCheckMemo, poolsToMemos } from "./memo.js";
 import { chatReply } from "./llm.js";
-import { coinCard, joinCards } from "./cards.js";
-import { escapeHtml, COINGECKO_FOOTER } from "./telegram.js";
+import { escapeHtml } from "./telegram.js";
 import { t, languageName, getLastToken, commandText } from "./i18n.js";
 import {
   getCommand,
@@ -288,21 +288,6 @@ function poolTxns24h(pool) {
   return Number(txns.buys ?? 0) + Number(txns.sells ?? 0);
 }
 
-function poolToItem(pool) {
-  const attributes = pool?.attributes ?? {};
-  const reserve = Number(attributes.reserve_in_usd ?? NaN);
-  return {
-    poolAddress: attributes.address ?? null,
-    tokenAddress: baseTokenAddress(pool),
-    name: attributes.name ?? "unknown",
-    reserveUsd: Number.isFinite(reserve) ? reserve : null,
-    priceUsd: attributes.base_token_price_usd ?? null,
-    priceChange24hPct: attributes.price_change_percentage?.h24 ?? null,
-    marketCapUsd: attributes.market_cap_usd ?? null,
-    fdvUsd: attributes.fdv_usd ?? null,
-  };
-}
-
 export async function topGainersAnswer(lang = "en") {
   const payload = await megafilterPools({
     sort: "h24_price_change_percentage_desc",
@@ -325,17 +310,14 @@ export async function topGainersAnswer(lang = "en") {
       );
     })
     .slice(0, 5);
-  if (sane.length === 0) {
-    return t("gainers.none", lang);
-  }
-  const cards = sane.map((pool) => coinCard(poolToItem(pool), lang));
-  return [
+  // Same full-memo template as /newpools and the other pool lists,
+  // through the shared poolsToMemos renderer in src/memo.js.
+  return poolsToMemos(
+    sane,
     t("gainers.header", lang),
-    "",
-    ...joinCards(cards),
-    "",
-    COINGECKO_FOOTER,
-  ].join("\n");
+    t("gainers.none", lang),
+    lang,
+  );
 }
 
 async function searchTokenAnswer(query, lang = "en", chatId = null) {

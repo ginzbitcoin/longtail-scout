@@ -1,8 +1,9 @@
 // One coin card, shared by the daily brief (src/scout.js) and the
-// chat gainers answer (src/chat.js). Same fields, same symbols, same
-// blank-line separation between cards. The card never invents a figure:
-// a missing market cap renders as "no data", and the FDV is used only
-// when the market cap is missing, labeled as FDV.
+// short-card fallback in the shared pool-list renderer (src/memo.js).
+// Same fields, same symbols, same blank-line separation between cards.
+// The card never invents a figure: a missing market cap renders as
+// "no data", and the FDV is used only when the market cap is missing,
+// labeled as FDV.
 import { fmtPct, fmtPrice, fmtUsd } from "./format.js";
 import { escapeHtml } from "./telegram.js";
 import { t } from "./i18n.js";

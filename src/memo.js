@@ -11,7 +11,8 @@ import {
   top10Share,
 } from "./coingecko.js";
 import { writeVerdict } from "./llm.js";
-import { escapeHtml, COINGECKO_FOOTER } from "./telegram.js";
+import { escapeHtml } from "./telegram.js";
+import { coinCard } from "./cards.js";
 import { fmtPct, fmtPrice, fmtScore, fmtUsd, round1, roundSig3, roundUsd } from "./format.js";
 import { t, setLastToken } from "./i18n.js";
 
@@ -65,8 +66,6 @@ export function formatMemo(data, memo, lang = "en") {
       lines.push(`${VERDICT_MARKS[index] ?? "💬"} ${sentence}`);
     }
   }
-  lines.push("");
-  lines.push(COINGECKO_FOOTER);
   return lines.join("\n");
 }
 
@@ -130,4 +129,100 @@ export async function buildCheckMemo(address, lang = "en", opts = {}) {
   }
 
   return formatMemo(data, memo, lang);
+}
+
+const MAX_MESSAGE_LENGTH = 4000;
+
+// Sections are packed into as few messages as fit: consecutive parts
+// are joined with a blank line while the total stays under the limit.
+// A single part that is too long on its own is split on newlines,
+// never in the middle of a line. A part may be an array of lines (a
+// short-card fallback): it is joined first, so cards never render
+// comma-separated.
+export function packMessages(parts) {
+  const messages = [];
+  let current = "";
+  const flush = () => {
+    if (current) messages.push(current);
+    current = "";
+  };
+  const addLine = (line) => {
+    const candidate = current ? `${current}\n${line}` : line;
+    if (candidate.length > MAX_MESSAGE_LENGTH) {
+      flush();
+      current = line;
+    } else {
+      current = candidate;
+    }
+  };
+  for (const raw of parts) {
+    const part = Array.isArray(raw) ? raw.join("\n") : raw;
+    const candidate = current ? `${current}\n\n${part}` : part;
+    if (candidate.length <= MAX_MESSAGE_LENGTH) {
+      current = candidate;
+      continue;
+    }
+    flush();
+    if (part.length <= MAX_MESSAGE_LENGTH) {
+      current = part;
+    } else {
+      for (const line of part.split("\n")) addLine(line);
+    }
+  }
+  flush();
+  return messages;
+}
+
+// A megafilter/new-pools/trending pool payload turned into a card item.
+// The single converter for every pool list (commands.js and chat.js
+// used to mirror it).
+function poolToItem(pool) {
+  const attributes = pool?.attributes ?? {};
+  const rel = pool?.relationships?.base_token?.data?.id ?? "";
+  const tokenAddress =
+    typeof rel === "string" && rel.startsWith("solana_")
+      ? rel.slice("solana_".length)
+      : (attributes.base_token_address ?? null);
+  const reserve = Number(attributes.reserve_in_usd ?? NaN);
+  return {
+    poolAddress: attributes.address ?? null,
+    tokenAddress,
+    name: attributes.name ?? "unknown",
+    reserveUsd: Number.isFinite(reserve) ? reserve : null,
+    priceUsd: attributes.base_token_price_usd ?? null,
+    priceChange24hPct: attributes.price_change_percentage?.h24 ?? null,
+    marketCapUsd: attributes.market_cap_usd ?? null,
+    fdvUsd: attributes.fdv_usd ?? null,
+  };
+}
+
+// The one shared pool-list renderer: /newpools, /trendingpools,
+// /megafilter, /searchpools and the chat gainers answer all render
+// every pool as a full due-diligence memo, the same template as /check
+// (contract, price, market cap, 24h volume, top-10 holders, mint and
+// freeze authority, honeypot flag, GT score, and a 3-sentence verdict),
+// not a short card. Same filter, order and top-5 count as the caller
+// passes in; only the per-pool rendering lives here. One
+// buildCheckMemo per pool, run concurrently so the reply takes one
+// memo's time, not five. A pool whose memo cannot be built falls back
+// to its short card, so it still shows up. No chatId is passed: a list
+// must not overwrite the last-token follow-up context. Returns the
+// packed messages (header + memos, each under the limit), which bot.js
+// sends one by one. No footer here: bot.js appends exactly one
+// "Powered by CoinGecko" to the whole reply at send time.
+export async function poolsToMemos(pools, header, emptyText, lang) {
+  const list = (pools ?? []).slice(0, 5);
+  if (list.length === 0) return emptyText;
+  const memos = await Promise.all(
+    list.map(async (pool) => {
+      const item = poolToItem(pool);
+      if (!item.tokenAddress) return coinCard(item, lang).join("\n");
+      try {
+        return await buildCheckMemo(item.tokenAddress, lang);
+      } catch {
+        return coinCard(item, lang).join("\n");
+      }
+    }),
+  );
+  return packMessages([header, ...memos]);
 }
