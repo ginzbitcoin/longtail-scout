@@ -1208,7 +1208,7 @@ export const COMMANDS = [
     name: "language",
     group: "General",
     short: "Change the bot language (14 languages).",
-    long: "Changes the bot language for this chat. Available languages: English (en), Indonesian - Bahasa Indonesia (id), Spanish - Español (es), French - Français (fr), German - Deutsch (de), Portuguese - Português (pt), Russian - Русский (ru), Chinese Simplified - 中文 (zh), Japanese - 日本語 (ja), Korean - 한국어 (ko), Arabic - العربية (ar), Hindi - हिन्दी (hi), Turkish - Türkçe (tr), Italian - Italiano (it). With no argument, shows the list of available languages. Every bot reply after that uses the chosen language.",
+    long: "Changes the bot language for this chat. Available languages: Arabic - العربية (ar), Chinese Simplified - 中文 (zh), English (en), French - Français (fr), German - Deutsch (de), Hindi - हिन्दी (hi), Indonesian - Bahasa Indonesia (id), Italian - Italiano (it), Japanese - 日本語 (ja), Korean - 한국어 (ko), Portuguese - Português (pt), Russian - Русский (ru), Spanish - Español (es), Turkish - Türkçe (tr). With no argument, shows the list of available languages. Every bot reply after that uses the chosen language.",
     usage: "/language [language]",
     example: "/language spanish",
     endpoint: "-",
