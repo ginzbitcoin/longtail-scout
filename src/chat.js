@@ -23,6 +23,7 @@ import {
   getTokenMetadata,
   securityFlags,
 } from "./coingecko.js";
+import { fmtPrice } from "./format.js";
 import { buildCheckMemo } from "./memo.js";
 import { chatReply } from "./llm.js";
 import { coinCard, joinCards } from "./cards.js";
@@ -176,7 +177,7 @@ function pctFigure(value) {
 function priceFigure(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return null;
-  return n >= 1 ? `$${n.toFixed(2)}` : `$${n.toPrecision(3)}`;
+  return fmtPrice(n);
 }
 
 function authorityFigure(live) {
