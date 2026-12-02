@@ -134,6 +134,35 @@ export async function resolvePendingCommand(text, chatId, ctx) {
   });
 }
 
+// Attribution footer, exactly once per complete reply: appended to a
+// single message, or to the LAST part of a multi-part reply. Content
+// builders (memo.js, commands.js, chat.js) never add it, so a 5-memo
+// /newpools answer carries one footer, not five. Progress messages
+// ("check.checking") are sent raw and never get one. Exported for
+// tests: the footer count of a final reply is asserted there.
+export function withSingleFooter(reply) {
+  if (Array.isArray(reply)) {
+    if (reply.length === 0) return reply;
+    const last = reply[reply.length - 1];
+    return [...reply.slice(0, -1), `${last}\n\n${COINGECKO_FOOTER}`];
+  }
+  if (typeof reply === "string") return `${reply}\n\n${COINGECKO_FOOTER}`;
+  return reply;
+}
+
+// Send one complete reply: a string as one message, an array of
+// packed parts in order, with the footer on the last part only.
+async function sendReply({ botToken, chatId, reply }) {
+  const parts = withSingleFooter(reply);
+  if (Array.isArray(parts)) {
+    for (const text of parts) {
+      await sendMessage({ botToken, chatId, text });
+    }
+  } else {
+    await sendMessage({ botToken, chatId, text: parts });
+  }
+}
+
 export async function handleUpdate(update) {
   const message = update?.message;
   if (!message?.text) return;
@@ -158,12 +187,12 @@ export async function handleUpdate(update) {
     // address, token name, rising tokens, or open chat.
     const followUp = resolveLanguageFollowUp(message.text, chatId);
     if (followUp !== null) {
-      await sendMessage({ botToken, chatId, text: followUp });
+      await sendReply({ botToken, chatId, reply: followUp });
       return;
     }
     const pending = await resolvePendingCommand(message.text, chatId, ctx);
     if (pending !== null) {
-      await sendMessage({ botToken, chatId, text: pending });
+      await sendReply({ botToken, chatId, reply: pending });
       return;
     }
     // Free-text chat can take seconds (CoinGecko plus the model), so
@@ -184,21 +213,13 @@ export async function handleUpdate(update) {
       }, 4000);
       const reply = await handleChatText(message.text, lang, chatId);
       stopTyping();
-      // A list route (like the /newpools intent) returns packed message
-      // parts, an array: send each part in order, like the slash path.
-      if (Array.isArray(reply)) {
-        for (const text of reply) {
-          await sendMessage({ botToken, chatId, text });
-        }
-      } else {
-        await sendMessage({ botToken, chatId, text: reply });
-      }
+      await sendReply({ botToken, chatId, reply });
     } catch (error) {
       stopTyping();
-      await sendMessage({
+      await sendReply({
         botToken,
         chatId,
-        text: t("chat.failed", lang, {
+        reply: t("chat.failed", lang, {
           error: escapeHtml(String(error.message).slice(0, 200)),
         }),
       });
@@ -206,19 +227,15 @@ export async function handleUpdate(update) {
     return;
   }
   if (!parsed.known) {
-    await sendMessage({
+    await sendReply({
       botToken,
       chatId,
-      text: t("unknown.command", lang, { cmd: escapeHtml(parsed.command) }),
+      reply: t("unknown.command", lang, { cmd: escapeHtml(parsed.command) }),
     });
     return;
   }
   if (parsed.command === "start") {
-    await sendMessage({
-      botToken,
-      chatId,
-      text: `${t("start.text", lang)}\n${COINGECKO_FOOTER}`,
-    });
+    await sendReply({ botToken, chatId, reply: t("start.text", lang) });
     return;
   }
   if (parsed.command === "help") {
@@ -226,36 +243,35 @@ export async function handleUpdate(update) {
     // tutorial as sequential messages.
     const topic = parsed.arg.replace(/^\//, "").toLowerCase();
     if (topic) {
-      await sendMessage({
+      await sendReply({
         botToken,
         chatId,
-        text: helpForCommand(topic, lang),
+        reply: helpForCommand(topic, lang),
       });
       return;
     }
-    for (const text of helpMessages(lang)) {
-      await sendMessage({ botToken, chatId, text });
-    }
+    await sendReply({ botToken, chatId, reply: helpMessages(lang) });
     return;
   }
   if (parsed.command === "check") {
     const address = parsed.arg;
     if (!address) {
-      await sendMessage({
+      await sendReply({
         botToken,
         chatId,
-        text: usageText(getCommand("check"), lang),
+        reply: usageText(getCommand("check"), lang),
       });
       return;
     }
     if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) {
-      await sendMessage({
+      await sendReply({
         botToken,
         chatId,
-        text: t("check.badAddress", lang, { address: escapeHtml(address) }),
+        reply: t("check.badAddress", lang, { address: escapeHtml(address) }),
       });
       return;
     }
+    // Progress, not a reply: sent raw, without a footer.
     await sendMessage({
       botToken,
       chatId,
@@ -263,12 +279,12 @@ export async function handleUpdate(update) {
     });
     try {
       const memo = await buildCheckMemo(address, lang, { chatId });
-      await sendMessage({ botToken, chatId, text: memo });
+      await sendReply({ botToken, chatId, reply: memo });
     } catch (error) {
-      await sendMessage({
+      await sendReply({
         botToken,
         chatId,
-        text: t("check.failed", lang, {
+        reply: t("check.failed", lang, {
           address,
           error: escapeHtml(String(error.message).slice(0, 200)),
         }),
@@ -283,18 +299,12 @@ export async function handleUpdate(update) {
   const args = parsed.arg ? parsed.arg.split(/\s+/) : [];
   try {
     const reply = await dispatchCommand(parsed.command, args, ctx);
-    if (Array.isArray(reply)) {
-      for (const text of reply) {
-        await sendMessage({ botToken, chatId, text });
-      }
-    } else {
-      await sendMessage({ botToken, chatId, text: reply });
-    }
+    await sendReply({ botToken, chatId, reply });
   } catch (error) {
-    await sendMessage({
+    await sendReply({
       botToken,
       chatId,
-      text: t("command.failed", lang, {
+      reply: t("command.failed", lang, {
         command: escapeHtml(parsed.command),
         error: escapeHtml(String(error.message).slice(0, 200)),
       }),

@@ -22,7 +22,10 @@ import {
   handleUpdate,
   resolveLanguageFollowUp,
   resolvePendingCommand,
+  withSingleFooter,
 } from "../src/bot.js";
+import { writeVerdict } from "../src/llm.js";
+import { COINGECKO_FOOTER } from "../src/telegram.js";
 import { withHelpPointer, routeChatText, handleChatText, chatSystemPrompt, isAboutLastToken } from "../src/chat.js";
 import {
   t,
@@ -315,7 +318,7 @@ check("follow-up flag set after list", isAwaitingLanguage(TEST_CHAT_ID));
 let sent = await sendTestUpdate("en");
 check(
   "follow-up (a) 'en' sets English",
-  sent[0] === t("language.set", "en") &&
+  sent[0] === withSingleFooter(t("language.set", "en")) &&
     getLanguage(TEST_CHAT_ID) === "en" &&
     !isAwaitingLanguage(TEST_CHAT_ID),
   sent[0],
@@ -325,7 +328,7 @@ await dispatchCommand("language", [], { chatId: TEST_CHAT_ID, lang: "en" });
 sent = await sendTestUpdate("spanish");
 check(
   "follow-up (b) 'spanish' sets Spanish",
-  sent[0] === t("language.set", "es") &&
+  sent[0] === withSingleFooter(t("language.set", "es")) &&
     getLanguage(TEST_CHAT_ID) === "es" &&
     !isAwaitingLanguage(TEST_CHAT_ID),
   sent[0],
@@ -924,8 +927,7 @@ function countMemos(joined) {
       m.includes("Freeze authority") &&
       m.includes("Honeypot") &&
       m.includes("GT score:") &&
-      (m.includes("📊") || m.includes("🛡️") || m.includes("🎯")) &&
-      m.includes("Powered by CoinGecko"),
+      (m.includes("📊") || m.includes("🛡️") || m.includes("🎯")),
   ).length;
   const cards = (joined.match(/\/ SOL: <code>/g) ?? []).length;
   return { memos: memos.length, full, cards };
@@ -1017,13 +1019,121 @@ const chatGainers = await handleChatText(
   "en",
   TEST_CHAT_ID,
 );
+const chatGainersParts = Array.isArray(chatGainers) ? chatGainers : [chatGainers];
 check(
   "chat gainers: keeps header",
-  typeof chatGainers === "string" &&
-    chatGainers.startsWith("Top rising Solana pools, last 24 hours:"),
-  String(chatGainers).slice(0, 80),
+  chatGainersParts[0].startsWith("Top rising Solana pools, last 24 hours:"),
+  String(chatGainersParts[0]).slice(0, 80),
 );
+check(
+  "chat gainers: full memos, not short cards",
+  chatGainersParts.join("\n").includes("Mint authority") &&
+    chatGainersParts.join("\n").includes("GT score:"),
+  chatGainersParts.join("\n").slice(0, 120),
+);
+// 11c. One footer per complete reply: builders carry no footer, so the
+// /newpools parts joined raw have none, and withSingleFooter adds
+// exactly one on the last part only.
+const rawNewPools = await dispatchCommand("newpools", [], {
+  lang: "en",
+  chatId: TEST_CHAT_ID,
+});
+const rawNewPoolsJoined = (Array.isArray(rawNewPools) ? rawNewPools : [rawNewPools]).join("\n");
+check(
+  "footer: builders carry no footer",
+  !rawNewPoolsJoined.includes("Powered by CoinGecko"),
+  rawNewPoolsJoined.slice(0, 80),
+);
+const finalNewPools = withSingleFooter(rawNewPools);
+const finalNewPoolsJoined = (Array.isArray(finalNewPools) ? finalNewPools : [finalNewPools]).join("\n");
+check(
+  "footer: /newpools final reply has exactly one footer",
+  (finalNewPoolsJoined.match(/Powered by CoinGecko/g) ?? []).length === 1,
+  `${(finalNewPoolsJoined.match(/Powered by CoinGecko/g) ?? []).length} footer(s)`,
+);
+check(
+  "footer: single message gets one footer at the end",
+  withSingleFooter("hello") === `hello\n\n${COINGECKO_FOOTER}`,
+  withSingleFooter("hello"),
+);
+const threeParts = withSingleFooter(["one", "two", "three"]);
+check(
+  "footer: multi-part reply footers only the last part",
+  threeParts[0] === "one" &&
+    threeParts[1] === "two" &&
+    threeParts[2] === `three\n\n${COINGECKO_FOOTER}` &&
+    (threeParts.join("\n").match(/Powered by CoinGecko/g) ?? []).length === 1,
+  threeParts.join(" | "),
+);
+check("footer: empty reply stays empty", withSingleFooter([]).length === 0);
 globalThis.fetch = realFetch11;
+
+// 12. Verdict never calls an unknown authority "off": writeVerdict's
+// system prompt must say "no data" for a null mint/freeze authority,
+// in English and in the chat's language. Verified on the prompt itself
+// (model output is not deterministic); the live test checks the
+// rendered memo end to end.
+const realFetch12 = globalThis.fetch;
+let lastVerdictPrompt = "";
+globalThis.fetch = async (url, options) => {
+  const u = String(url);
+  if (u.includes("/chat/completions")) {
+    try {
+      const body = JSON.parse(options?.body ?? "{}");
+      lastVerdictPrompt =
+        body?.messages?.find((m) => m.role === "system")?.content ?? "";
+    } catch {
+      // Not JSON; ignore.
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [
+          { message: { content: "Sentence one. Sentence two. Sentence three." } },
+        ],
+      }),
+      text: async () => "",
+    };
+  }
+  throw new Error(`unexpected fetch in verdict prompt test: ${u}`);
+};
+const nullFlags = {
+  mint_authority_live: null,
+  freeze_authority_live: null,
+  gt_score: 0,
+};
+await writeVerdict({
+  title: "Due-diligence memo for AICOIN",
+  data: nullFlags,
+  lang: "en",
+});
+check(
+  "verdict prompt en: null mint/freeze say no data",
+  lastVerdictPrompt.includes(
+    "When mint_authority_live is null, say 'mint authority no data'",
+  ) &&
+    lastVerdictPrompt.includes(
+      "When freeze_authority_live is null, say 'freeze authority no data'",
+    ) &&
+    lastVerdictPrompt.includes("Never say 'off' for a null value"),
+  lastVerdictPrompt.slice(
+    lastVerdictPrompt.indexOf("When mint_authority_live is null"),
+  ),
+);
+await writeVerdict({
+  title: "Due-diligence memo for AICOIN",
+  data: nullFlags,
+  lang: "id",
+});
+check(
+  "verdict prompt id: null mint/freeze say tidak ada data",
+  lastVerdictPrompt.includes("Otoritas mint tidak ada data") &&
+    lastVerdictPrompt.includes("Otoritas freeze tidak ada data"),
+  lastVerdictPrompt.slice(
+    lastVerdictPrompt.indexOf("When mint_authority_live is null"),
+  ),
+);
+globalThis.fetch = realFetch12;
 
 if (failures > 0) {
   console.log(`\n${failures} FAILURES`);

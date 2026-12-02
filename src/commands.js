@@ -61,9 +61,8 @@ import {
   topGainersPools,
 } from "./coingecko.js";
 import { fmtUsd, fmtPrice, fmtPct, fmtScore } from "./format.js";
-import { escapeHtml, COINGECKO_FOOTER } from "./telegram.js";
-import { coinCard } from "./cards.js";
-import { buildCheckMemo } from "./memo.js";
+import { escapeHtml } from "./telegram.js";
+import { poolsToMemos, packMessages } from "./memo.js";
 import { topGainersAnswer } from "./chat.js";
 import {
   t,
@@ -78,7 +77,6 @@ import {
   languageList,
 } from "./i18n.js";
 
-const FOOTER = COINGECKO_FOOTER;
 const ADDRESS_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const COIN_ID_RE = /^[a-z0-9][a-z0-9-]*$/i;
 const NETWORK_RE = /^[a-z0-9][a-z0-9-]*$/i;
@@ -159,8 +157,10 @@ function usageWithPending(cmd, ctx, lang) {
   return usageText(cmd, lang);
 }
 
-function withFooter(lines) {
-  return [...lines, "", FOOTER].join("\n");
+// Join reply lines. No footer here: bot.js appends exactly one
+// "Powered by CoinGecko" to the whole reply at send time.
+function joinLines(lines) {
+  return lines.join("\n");
 }
 
 function parseDays(value, fallback = 7) {
@@ -215,56 +215,6 @@ function chartSummaryLines(title, summary, lang) {
   ];
 }
 
-// A megafilter/new-pools/trending pool payload turned into a card item.
-// Mirrors the converter in src/chat.js.
-function poolToItem(pool) {
-  const attributes = pool?.attributes ?? {};
-  const rel = pool?.relationships?.base_token?.data?.id ?? "";
-  const tokenAddress =
-    typeof rel === "string" && rel.startsWith("solana_")
-      ? rel.slice("solana_".length)
-      : (attributes.base_token_address ?? null);
-  const reserve = Number(attributes.reserve_in_usd ?? NaN);
-  return {
-    poolAddress: attributes.address ?? null,
-    tokenAddress,
-    name: attributes.name ?? "unknown",
-    reserveUsd: Number.isFinite(reserve) ? reserve : null,
-    priceUsd: attributes.base_token_price_usd ?? null,
-    priceChange24hPct: attributes.price_change_percentage?.h24 ?? null,
-    marketCapUsd: attributes.market_cap_usd ?? null,
-    fdvUsd: attributes.fdv_usd ?? null,
-  };
-}
-
-// /trendingpools, /megafilter and /searchpools render every pool as a
-// full due-diligence memo, the same template as /newpools and /check
-// (contract, price, market cap, 24h volume, top-10 holders, mint and
-// freeze authority, honeypot flag, GT score, and a 3-sentence verdict),
-// not a short card. Same filter, order and top-5 count as before;
-// only the per-pool rendering changes. One buildCheckMemo per pool,
-// run concurrently so the reply takes one memo's time, not five. A pool
-// whose memo cannot be built falls back to its short card, so it still
-// shows up. No chatId is passed: a list must not overwrite the
-// last-token follow-up context. Returns the packed messages (header +
-// memos, each under the limit), which bot.js sends one by one.
-async function poolsToMemos(pools, header, emptyText, lang) {
-  const list = (pools ?? []).slice(0, 5);
-  if (list.length === 0) return [emptyText, "", FOOTER].join("\n");
-  const memos = await Promise.all(
-    list.map(async (pool) => {
-      const item = poolToItem(pool);
-      if (!item.tokenAddress) return coinCard(item, lang);
-      try {
-        return await buildCheckMemo(item.tokenAddress, lang);
-      } catch {
-        return coinCard(item, lang);
-      }
-    }),
-  );
-  return packMessages([header, ...memos]);
-}
-
 function periodText(days, lang) {
   if (days === "max") return t("label.allTime", lang);
   if (days === 1) return `1 ${t("label.day", lang)}`;
@@ -290,7 +240,7 @@ async function cmdPrice(args, cmd, ctx) {
   if (entry[`${vs}_market_cap`] !== undefined) {
     lines.push(`💎 ${t("label.marketCap", lang)}: ${fmtCompact(entry[`${vs}_market_cap`], lang)}`);
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdTokenPrice(args, cmd, ctx) {
@@ -305,7 +255,7 @@ async function cmdTokenPrice(args, cmd, ctx) {
   if (!entry || entry.usd === undefined) {
     return t("tokenprice.notFound", lang, { platform });
   }
-  return withFooter([
+  return joinLines([
     `💰 ${escapeHtml(shortAddr(address))}: ${fmtPrice(entry.usd, lang)} USD`,
     `📈 ${t("label.change24h", lang)}: ${fmtSignedPct(entry.usd_24h_change)}`,
   ]);
@@ -317,7 +267,7 @@ async function cmdCurrencies(args, cmd, ctx) {
   if (!Array.isArray(list) || list.length === 0) {
     return t("currencies.none", lang);
   }
-  return withFooter([
+  return joinLines([
     t("currencies.header", lang, { n: list.length }),
     list.map((c) => escapeHtml(String(c))).join(", "),
   ]);
@@ -337,7 +287,7 @@ async function cmdCoins(args, cmd, ctx) {
       `${i + 1}. ${escapeHtml(coin.name)} (${escapeHtml(String(coin.symbol ?? "").toUpperCase())}) - ${fmtPrice(coin.current_price, lang)} · ${t("label.change24h", lang)} ${fmtSignedPct(coin.price_change_percentage_24h)} · ${t("label.mc", lang)} ${fmtCompact(coin.market_cap, lang)}`,
     );
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdCoin(args, cmd, ctx) {
@@ -358,7 +308,7 @@ async function cmdCoin(args, cmd, ctx) {
     `📊 ${t("label.volume24h", lang)}: ${fmtCompact(market.total_volume?.usd, lang)}`,
     `🔼 ${t("label.ath", lang)}: ${fmtPrice(market.ath?.usd, lang)} ${t("label.on", lang)} ${escapeHtml(String(market.ath_date?.usd ?? t("label.noData", lang)).slice(0, 10))}`,
   ];
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdTickers(args, cmd, ctx) {
@@ -380,7 +330,7 @@ async function cmdTickers(args, cmd, ctx) {
       `${i + 1}. ${escapeHtml(tick.base)}/${escapeHtml(tick.target)} ${t("label.on", lang)} ${escapeHtml(tick.market?.name ?? "unknown")} - ${t("label.last", lang)} ${fmtPrice(tick.last, lang)} · vol ${fmtCompact(volume, lang)}`,
     );
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdHistory(args, cmd, ctx) {
@@ -393,7 +343,7 @@ async function cmdHistory(args, cmd, ctx) {
     return t("history.none", lang, { id, date });
   }
   const market = payload.market_data ?? {};
-  return withFooter([
+  return joinLines([
     t("history.header", lang, { name: payload.name, date }),
     `💰 ${t("label.price", lang)}: ${fmtPrice(market.current_price?.usd, lang)}`,
     `💎 ${t("label.marketCap", lang)}: ${fmtCompact(market.market_cap?.usd, lang)}`,
@@ -408,7 +358,7 @@ async function cmdChart(args, cmd, ctx) {
   if (!COIN_ID_RE.test(id) || days === null) return usageWithPending(cmd, ctx, lang);
   const payload = await getCoinMarketChart(id, { days });
   const summary = chartSummary(payload?.prices);
-  return withFooter(
+  return joinLines(
     chartSummaryLines(
       t("chart.header", lang, { id, period: periodText(days, lang) }),
       summary,
@@ -427,7 +377,7 @@ async function cmdChartRange(args, cmd, ctx) {
   }
   const payload = await getCoinMarketChartRange(id, { from, to });
   const summary = chartSummary(payload?.prices);
-  return withFooter(
+  return joinLines(
     chartSummaryLines(
       t("chartrange.header", lang, { id, from: args[1], to: args[2] }),
       summary,
@@ -451,7 +401,7 @@ async function cmdOhlc(args, cmd, ctx) {
       `${fmtDate(ts)} - O ${fmtPrice(open, lang)} · H ${fmtPrice(high, lang)} · L ${fmtPrice(low, lang)} · C ${fmtPrice(close, lang)}`,
     );
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdContract(args, cmd, ctx) {
@@ -466,7 +416,7 @@ async function cmdContract(args, cmd, ctx) {
     return t("contract.notFound", lang, { platform });
   }
   const market = coin.market_data ?? {};
-  return withFooter([
+  return joinLines([
     `🔍 ${escapeHtml(coin.name)} (${escapeHtml(String(coin.symbol ?? "").toUpperCase())})`,
     `📋 ${t("label.contract", lang)}: <code>${escapeHtml(address)}</code>`,
     `💰 ${t("label.price", lang)}: ${fmtPrice(market.current_price?.usd, lang)}`,
@@ -486,7 +436,7 @@ async function cmdContractChart(args, cmd, ctx) {
   }
   const payload = await getCoinContractMarketChart(platform, address, { days });
   const summary = chartSummary(payload?.prices);
-  return withFooter(
+  return joinLines(
     chartSummaryLines(
       t("chart.header", lang, { id: shortAddr(address), period: periodText(days, lang) }),
       summary,
@@ -525,7 +475,7 @@ async function cmdSearch(args, cmd, ctx) {
     lines.push("", t("section.categories", lang));
     for (const c of categories) lines.push(`- ${escapeHtml(c.name)}`);
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdTrending(args, cmd, ctx) {
@@ -552,7 +502,7 @@ async function cmdTrending(args, cmd, ctx) {
     lines.push("", t("section.categories", lang));
     for (const c of categories) lines.push(`- ${escapeHtml(c.name)}`);
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 // --- Categories & platforms ---
@@ -574,7 +524,7 @@ async function cmdCategories(args, cmd, ctx) {
       `${i + 1}. ${escapeHtml(c.name)} - ${t("label.mc", lang)} ${fmtCompact(c.market_cap, lang)} · ${t("label.change24h", lang)} ${fmtSignedPct(c.market_cap_change_24h)}${top ? ` · ${t("label.top", lang)}: ${escapeHtml(top)}` : ""}`,
     );
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdCategoryList(args, cmd, ctx) {
@@ -584,7 +534,7 @@ async function cmdCategoryList(args, cmd, ctx) {
     return t("categories.none", lang);
   }
   const names = list.slice(0, 20).map((c) => escapeHtml(c.name));
-  return withFooter([
+  return joinLines([
     t("categorylist.header", lang, { n: list.length }),
     names.join(", "),
   ]);
@@ -600,7 +550,7 @@ async function cmdPlatforms(args, cmd, ctx) {
   for (const p of list.slice(0, 15)) {
     lines.push(`- ${escapeHtml(p.name)} (ID ${escapeHtml(p.id)})`);
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 // --- Global market ---
@@ -610,7 +560,7 @@ async function cmdGlobal(args, cmd, ctx) {
   const payload = await getGlobal();
   const data = payload?.data ?? {};
   const dominance = data.market_cap_percentage ?? {};
-  return withFooter([
+  return joinLines([
     t("global.header", lang),
     `💎 ${t("label.marketCap", lang)}: ${fmtCompact(data.total_market_cap?.usd, lang)} (${t("label.change24h", lang)} ${fmtSignedPct(data.market_cap_change_percentage_24h_usd)})`,
     `📊 ${t("label.volume24h", lang)}: ${fmtCompact(data.total_volume?.usd, lang)}`,
@@ -624,7 +574,7 @@ async function cmdDefi(args, cmd, ctx) {
   const payload = await getGlobalDefi();
   const data = payload?.data ?? {};
   const ratio = Number(data.defi_to_eth_ratio);
-  return withFooter([
+  return joinLines([
     t("defi.header", lang),
     `💎 ${t("defi.mc", lang)} ${fmtCompact(data.defi_market_cap, lang)}`,
     `💎 ${t("defi.ethMc", lang)} ${fmtCompact(data.eth_market_cap, lang)}`,
@@ -649,7 +599,7 @@ async function cmdExchanges(args, cmd, ctx) {
       `${i + 1}. ${escapeHtml(e.name)} - ${t("label.trust", lang)} ${e.trust_score ?? t("label.noData", lang)} · ${t("label.volume24h", lang)} ${fmtCompact(e.trade_volume_24h_btc, lang)} BTC${e.country ? ` · ${escapeHtml(e.country)}` : ""}`,
     );
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdExchangeList(args, cmd, ctx) {
@@ -658,7 +608,7 @@ async function cmdExchangeList(args, cmd, ctx) {
   if (!Array.isArray(list) || list.length === 0) {
     return t("exchanges.none", lang);
   }
-  return withFooter([
+  return joinLines([
     t("exchangelist.text", lang, { n: list.length }),
     `${t("label.example", lang)} /exchange binance`,
   ]);
@@ -682,7 +632,7 @@ async function cmdExchange(args, cmd, ctx) {
   ].filter(Boolean);
   if (e.url) lines.push(`🔗 ${escapeHtml(e.url)}`);
   if (e.description) lines.push(`📝 ${escapeHtml(e.description)}`);
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdExchangeTickers(args, cmd, ctx) {
@@ -703,7 +653,7 @@ async function cmdExchangeTickers(args, cmd, ctx) {
       `${i + 1}. ${escapeHtml(tick.base)}/${escapeHtml(tick.target)} - ${t("label.last", lang)} ${fmtPrice(tick.last, lang)} · vol ${fmtCompact(tick.converted_volume?.usd ?? tick.volume ?? null, lang)}`,
     );
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 // --- Derivatives ---
@@ -740,7 +690,7 @@ async function cmdDerivatives(args, cmd, ctx) {
       );
     }
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 // --- NFTs ---
@@ -758,7 +708,7 @@ async function cmdNfts(args, cmd, ctx) {
       `${i + 1}. ${escapeHtml(n.name)} (${escapeHtml(String(n.symbol ?? "").toUpperCase())}) - ID ${escapeHtml(n.id)} · ${escapeHtml(contract)}`,
     );
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdNft(args, cmd, ctx) {
@@ -769,7 +719,7 @@ async function cmdNft(args, cmd, ctx) {
   if (!n?.id) {
     return t("nft.notFound", lang, { id });
   }
-  return withFooter([
+  return joinLines([
     `🔍 ${escapeHtml(n.name)} (${escapeHtml(String(n.symbol ?? "").toUpperCase())})`,
     `📋 ${t("label.contract", lang)}: ${escapeHtml(n.contract_address ?? t("label.noData", lang))}`,
     `💰 ${t("label.floor", lang)}: ${fmtPrice(n.floor_price?.usd, lang)}`,
@@ -792,7 +742,7 @@ async function cmdNetworks(args, cmd, ctx) {
   for (const n of list.slice(0, 15)) {
     lines.push(`- ${escapeHtml(n.name ?? n.id)} (ID ${escapeHtml(n.id)})`);
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdOnTokenPrice(args, cmd, ctx) {
@@ -820,7 +770,7 @@ async function cmdOnTokenPrice(args, cmd, ctx) {
       `💰 ${escapeHtml(shortAddr(attr.address))}: ${fmtPrice(attr.price_usd, lang)} · ${t("label.mc", lang)} ${fmtCompact(attr.market_cap_usd, lang)}`,
     );
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdOnToken(args, cmd, ctx) {
@@ -850,7 +800,7 @@ async function cmdOnToken(args, cmd, ctx) {
       `🔗 https://www.geckoterminal.com/${escapeHtml(network)}/pools/${escapeHtml(poolPath)}`,
     );
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdTokenInfo(args, cmd, ctx) {
@@ -886,7 +836,7 @@ async function cmdTokenInfo(args, cmd, ctx) {
       : flags.isHoneypot === false
         ? `✅ ${t("memo.honeypot", lang)}: ${t("memo.honeypotNo", lang)}`
         : `⚠️ ${t("memo.honeypot", lang)}: ${t("memo.honeypotUnknown", lang)}`;
-  return withFooter([
+  return joinLines([
     t("tokeninfo.header", lang, { name: meta.name }),
     `📋 ${t("label.contract", lang)}: <code>${escapeHtml(address)}</code>`,
     authLine(t("memo.mint", lang), flags.mintAuthorityLive),
@@ -915,7 +865,7 @@ async function cmdHolders(args, cmd, ctx) {
     );
   }
   lines.push(`👥 ${t("label.top10share", lang)}: ${fmtPct(share, lang)}`);
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdTopTraders(args, cmd, ctx) {
@@ -938,7 +888,7 @@ async function cmdTopTraders(args, cmd, ctx) {
       `${i + 1}. ${escapeHtml(shortAddr(tr.address))} - vol ${fmtUsd(Number.isFinite(vol) ? vol : null, lang)} · ${count} ${t("label.trades", lang)}`,
     );
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdPool(args, cmd, ctx) {
@@ -966,7 +916,7 @@ async function cmdPool(args, cmd, ctx) {
   lines.push(
     `🔗 https://www.geckoterminal.com/solana/pools/${escapeHtml(address)}`,
   );
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdOhlcv(args, cmd, ctx) {
@@ -989,7 +939,7 @@ async function cmdOhlcv(args, cmd, ctx) {
       `${fmtDate(ts * 1000)} - O ${fmtPrice(open, lang)} · H ${fmtPrice(high, lang)} · L ${fmtPrice(low, lang)} · C ${fmtPrice(close, lang)} · vol ${fmtUsd(volume, lang)}`,
     );
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 function tradeLines(trades, header, lang) {
@@ -1013,7 +963,7 @@ function tradeLines(trades, header, lang) {
       `${kindText} ${escapeHtml(shortAddr(attr.tx_hash ?? attr.txHash ?? ""))} - ${fmtPrice(price, lang)} · ${fmtUsd(attr.volume_in_usd, lang)} · ${ago(new Date(attr.block_timestamp ?? attr.blockTimestamp ?? Date.now()).getTime())}`,
     );
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdPoolTrades(args, cmd, ctx) {
@@ -1040,33 +990,20 @@ async function cmdTokenTrades(args, cmd, ctx) {
   return tradeLines(trades, t("tokentrades.header", lang, { address }), lang);
 }
 
-// /newpools renders every pool as a full due-diligence memo, the same
-// template as /check (contract, price, market cap, 24h volume, top-10
-// holders, mint and freeze authority, honeypot flag, GT score, and a
-// 3-sentence verdict), not a short card. One buildCheckMemo per pool,
-// run concurrently so the reply takes one memo's time, not five. A pool
-// whose memo cannot be built (brand-new token, unreadable metadata)
-// falls back to its short card, so it still shows up. No chatId is
-// passed: a list must not overwrite the last-token follow-up context.
-// Returns the packed messages (header + memos, each under the limit),
-// which bot.js sends one by one.
+// /newpools renders every pool as a full due-diligence memo through
+// the shared poolsToMemos renderer in src/memo.js (same template as
+// /check, /megafilter, /trendingpools, /searchpools and the chat
+// gainers answer). Returns the packed messages (header + memos, each
+// under the limit), which bot.js sends one by one.
 async function cmdNewPools(args, cmd, ctx) {
   const lang = langOf(ctx);
   const payload = await getOnchainNewPools("solana", { include: "base_token" });
-  const pools = (payload?.data ?? []).slice(0, 5);
-  if (pools.length === 0) return [t("newpools.none", lang), "", FOOTER].join("\n");
-  const memos = await Promise.all(
-    pools.map(async (pool) => {
-      const item = poolToItem(pool);
-      if (!item.tokenAddress) return coinCard(item, lang);
-      try {
-        return await buildCheckMemo(item.tokenAddress, lang);
-      } catch {
-        return coinCard(item, lang);
-      }
-    }),
+  return poolsToMemos(
+    payload?.data ?? [],
+    t("newpools.header", lang),
+    t("newpools.none", lang),
+    lang,
   );
-  return packMessages([t("newpools.header", lang), ...memos]);
 }
 
 async function cmdTrendingPools(args, cmd, ctx) {
@@ -1121,7 +1058,7 @@ async function cmdOnchainCategories(args, cmd, ctx) {
   for (const c of list.slice(0, 10)) {
     lines.push(`- ${escapeHtml(c.name ?? c.id)}`);
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 // --- Wallets ---
@@ -1162,7 +1099,7 @@ async function cmdWallet(args, cmd, ctx) {
       `${i + 1}. ${escapeHtml(h.name)}${h.symbol ? ` (${escapeHtml(h.symbol)})` : ""} - ${fmtUsd(Number.isFinite(h.value) ? h.value : null, lang)} · ${formatBalance(h.balance)}`,
     );
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 async function cmdPnl(args, cmd, ctx) {
@@ -1181,7 +1118,7 @@ async function cmdPnl(args, cmd, ctx) {
       ? (Number.isFinite(realized) ? realized : 0) +
         (Number.isFinite(unrealized) ? unrealized : 0)
       : null;
-  return withFooter([
+  return joinLines([
     t("pnl.header", lang, { address }),
     `💰 ${t("label.realized", lang)}: ${fmtUsd(Number.isFinite(realized) ? realized : null, lang)}`,
     `📈 ${t("label.unrealized", lang)}: ${fmtUsd(Number.isFinite(unrealized) ? unrealized : null, lang)}`,
@@ -1231,7 +1168,7 @@ async function cmdWalletTransfers(args, cmd, ctx) {
       `${direction} ${escapeHtml(shortAddr(attr.tx_hash ?? attr.txHash ?? ""))} - ${fmtUsd(attr.volume_in_usd, lang)} · ${ago(new Date(attr.block_timestamp ?? attr.blockTimestamp ?? Date.now()).getTime())}`,
     );
   }
-  return withFooter(lines);
+  return joinLines(lines);
 }
 
 // --- Language ---
@@ -1807,7 +1744,7 @@ export function helpMessages(lang = "en") {
     }
     parts.push(lines.join("\n"));
   }
-  parts.push(`${t("help.tips", lang)}\n\n${COINGECKO_FOOTER}`);
+  parts.push(t("help.tips", lang));
   return packMessages(parts);
 }
 
@@ -1823,49 +1760,8 @@ export function helpForCommand(name, lang = "en") {
     `${t("label.usage", lang)} ${escapeHtml(cmd.usage)}`,
     `${t("label.example", lang)} ${escapeHtml(cmd.example)}`,
     `${t("label.data", lang)} ${escapeHtml(cmd.endpoint)}`,
-    "",
-    FOOTER,
   ];
   return lines.join("\n");
-}
-
-const MAX_MESSAGE_LENGTH = 4000;
-
-// Sections are packed into as few messages as fit: consecutive parts
-// are joined with a blank line while the total stays under the limit.
-// A single part that is too long on its own is split on newlines,
-// never in the middle of a line.
-export function packMessages(parts) {
-  const messages = [];
-  let current = "";
-  const flush = () => {
-    if (current) messages.push(current);
-    current = "";
-  };
-  const addLine = (line) => {
-    const candidate = current ? `${current}\n${line}` : line;
-    if (candidate.length > MAX_MESSAGE_LENGTH) {
-      flush();
-      current = line;
-    } else {
-      current = candidate;
-    }
-  };
-  for (const part of parts) {
-    const candidate = current ? `${current}\n\n${part}` : part;
-    if (candidate.length <= MAX_MESSAGE_LENGTH) {
-      current = candidate;
-      continue;
-    }
-    flush();
-    if (part.length <= MAX_MESSAGE_LENGTH) {
-      current = part;
-    } else {
-      for (const line of part.split("\n")) addLine(line);
-    }
-  }
-  flush();
-  return messages;
 }
 
 // --- Dispatcher ---

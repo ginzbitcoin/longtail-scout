@@ -7,9 +7,12 @@
 // message must pass through escapeHtml first, or one stray "<" breaks
 // the whole send with a 400.
 // Attribution footer for every bot reply: a link to CoinGecko. It renders
-// as a tappable link in Telegram (parse_mode HTML). If a send fails with
-// a 400, the plain-text retry in sendMessage strips the tags, so the
-// user still sees exactly "Powered by CoinGecko".
+// as a tappable link in Telegram (parse_mode HTML). bot.js appends it
+// exactly once per complete reply (on the last part of a multi-part
+// reply); content builders (memo.js, commands.js, chat.js) must never
+// add it, or a 5-memo answer carries five footers. If a send fails
+// with a 400, the plain-text retry in sendMessage strips the tags, so
+// the user still sees exactly "Powered by CoinGecko".
 export const COINGECKO_FOOTER =
   '<a href="https://www.coingecko.com/">Powered by CoinGecko</a>';
 

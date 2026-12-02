@@ -17,6 +17,8 @@ import {
 } from "../src/commands.js";
 import { handleChatText } from "../src/chat.js";
 import { buildCheckMemo } from "../src/memo.js";
+import { writeVerdict } from "../src/llm.js";
+import { withSingleFooter } from "../src/bot.js";
 import { getLanguage, setLanguage, t } from "../src/i18n.js";
 
 const VIDA = "4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump";
@@ -176,8 +178,7 @@ async function main() {
           m.includes("Freeze authority") &&
           m.includes("Honeypot") &&
           m.includes("GT score:") &&
-          (m.includes("📊") || m.includes("🛡️") || m.includes("🎯")) &&
-          m.includes("Powered by CoinGecko"),
+          (m.includes("📊") || m.includes("🛡️") || m.includes("🎯")),
       ).length;
       record(
         `${label} full memo per pool`,
@@ -192,6 +193,45 @@ async function main() {
     }
   }
   await fullMemos("/newpools", "newpools", []);
+  // --- One footer per complete reply (2 Dec 2026) ---
+  // /newpools returns up to 5 memos: the raw parts carry no footer,
+  // and the final reply (withSingleFooter) carries exactly one.
+  try {
+    const rawParts = await dispatchCommand("newpools", [], {
+      lang: "en",
+      chatId: TEST_CHAT_ID,
+    });
+    const rawJoined = (Array.isArray(rawParts) ? rawParts : [rawParts]).join("\n");
+    const finalParts = withSingleFooter(rawParts);
+    const finalJoined = (Array.isArray(finalParts) ? finalParts : [finalParts]).join("\n");
+    record(
+      "/newpools final reply has exactly one footer",
+      rawJoined.includes("Due diligence") &&
+        !rawJoined.includes("Powered by CoinGecko") &&
+        (finalJoined.match(/Powered by CoinGecko/g) ?? []).length === 1,
+      `${(rawJoined.match(/Powered by CoinGecko/g) ?? []).length} raw, ${(finalJoined.match(/Powered by CoinGecko/g) ?? []).length} final`,
+    );
+  } catch (error) {
+    record("/newpools final reply has exactly one footer", false, `threw: ${error.message}`);
+  }
+  // --- /gainers returns full memos, same template as /newpools ---
+  try {
+    const gainers = await dispatchCommand("gainers", [], {
+      lang: "en",
+      chatId: TEST_CHAT_ID,
+    });
+    const gainersJoined = (Array.isArray(gainers) ? gainers : [gainers]).join("\n");
+    record(
+      "/gainers returns full memos",
+      gainersJoined.includes("Top rising Solana pools") &&
+        gainersJoined.includes("Mint authority") &&
+        gainersJoined.includes("GT score:") &&
+        !gainersJoined.includes("Powered by CoinGecko"),
+      gainersJoined.slice(0, 80),
+    );
+  } catch (error) {
+    record("/gainers returns full memos", false, `threw: ${error.message}`);
+  }
   await fullMemos("/trendingpools", "trendingpools", []);
   await cmd("/gainers", "gainers", []);
   await fullMemos("/megafilter", "megafilter", []);
@@ -203,17 +243,21 @@ async function main() {
   await cmd("/wallettransfers solana wallet", "wallettransfers", ["solana", WALLET]);
 
   // --- /check regression: memo format unchanged, both languages ---
-  // The attribution footer is a link to CoinGecko in the rendered memo.
+  // Builders carry no footer now: the memo itself has none, and the
+  // send layer (withSingleFooter) adds exactly one link to CoinGecko.
   for (const lang of ["en", "id"]) {
     try {
       const memo = await buildCheckMemo(VIDA, lang);
       const label = lang === "en" ? "GT score" : "Skor GT";
+      const finalMemo = withSingleFooter(memo);
       record(
         `/check VIDA memo ${lang}`,
         memo.includes(`<code>${VIDA}</code>`) &&
-          memo.includes("Powered by CoinGecko") &&
-          memo.includes('href="https://www.coingecko.com/"') &&
-          memo.includes(label),
+          !memo.includes("Powered by CoinGecko") &&
+          memo.includes(label) &&
+          finalMemo.includes("Powered by CoinGecko") &&
+          finalMemo.includes('href="https://www.coingecko.com/"') &&
+          (finalMemo.match(/Powered by CoinGecko/g) ?? []).length === 1,
         memo.split("\n").slice(0, 3).join(" | "),
       );
     } catch (error) {
@@ -228,31 +272,102 @@ async function main() {
     try {
       const memo = await buildCheckMemo(SOL, lang);
       const label = lang === "en" ? "GT score" : "Skor GT";
+      const finalMemo = withSingleFooter(memo);
       record(
         `/check SOL memo ${lang}`,
         memo.includes(`<code>${SOL}</code>`) &&
-          memo.includes("Powered by CoinGecko") &&
-          memo.includes('href="https://www.coingecko.com/"') &&
-          memo.includes(label),
+          !memo.includes("Powered by CoinGecko") &&
+          memo.includes(label) &&
+          (finalMemo.match(/Powered by CoinGecko/g) ?? []).length === 1,
         memo.split("\n").slice(0, 3).join(" | "),
       );
     } catch (error) {
       record(`/check SOL memo ${lang}`, false, `threw: ${error.message}`);
     }
   }
+
+  // --- Verdict never calls an unknown authority "off" (2 Dec 2026) ---
+  // AICOIN's mint/freeze authorities are unreported: its memo field
+  // lines say "belum terverifikasi", so the verdict sentence must not
+  // say "nonaktif" for either authority. The check is conditional on
+  // the field lines, so it stays valid if CoinGecko reports the
+  // authorities later.
+  const AICOIN = "6PjFVMmxb9cWnZhw5H3Q918moy6T3wD1n88jtVbZMnu";
+  try {
+    const memo = await buildCheckMemo(AICOIN, "id");
+    const safetyLine =
+      memo.split("\n").find((line) => line.startsWith("🛡️")) ?? "";
+    const unknownMint = memo.includes("Otoritas mint: belum terverifikasi");
+    const unknownFreeze = memo.includes(
+      "Otoritas freeze: belum terverifikasi",
+    );
+    const mintOk =
+      !unknownMint || !/Otoritas mint [^,]*nonaktif/.test(safetyLine);
+    const freezeOk =
+      !unknownFreeze || !/Otoritas freeze [^,]*nonaktif/.test(safetyLine);
+    record(
+      "/check AICOIN verdict never says nonaktif for unknown authority",
+      memo.includes(`<code>${AICOIN}</code>`) && mintOk && freezeOk,
+      `unknown mint=${unknownMint}, unknown freeze=${unknownFreeze} :: ${safetyLine.slice(0, 120)}`,
+    );
+  } catch (error) {
+    // AICOIN was minutes old in the user's screenshot; if CoinGecko
+    // no longer indexes it (404), the verdict check is skipped: the
+    // prompt rule is covered deterministically by the offline test
+    // (section 12), and the live writeVerdict check below covers the
+    // model end to end.
+    const skipped = String(error.message).includes("404");
+    record(
+      "/check AICOIN verdict never says nonaktif for unknown authority",
+      skipped,
+      skipped
+        ? "AICOIN no longer indexed on CoinGecko (404), check skipped"
+        : `threw: ${error.message}`,
+    );
+  }
+  // Live writeVerdict with unknown authorities: the rendered verdict
+  // must say "no data", never "off", for the null flags.
+  try {
+    const verdict = await writeVerdict({
+      title: "Due-diligence memo for AICOIN",
+      data: {
+        mint_authority_live: null,
+        freeze_authority_live: null,
+        gt_score: 0,
+      },
+      lang: "en",
+    });
+    record(
+      "live verdict with null authorities says no data, never off",
+      !/mint authority off/i.test(verdict) &&
+        !/freeze authority off/i.test(verdict) &&
+        !/nonaktif/i.test(verdict) &&
+        /no data/i.test(verdict),
+      verdict.slice(0, 200),
+    );
+  } catch (error) {
+    record(
+      "live verdict with null authorities says no data, never off",
+      false,
+      `threw: ${error.message}`,
+    );
+  }
   try {
     const coins = await dispatchCommand("coins", [], {
       lang: "en",
       chatId: TEST_CHAT_ID,
     });
+    const finalCoins = withSingleFooter(coins);
     record(
-      "/coins reply links to CoinGecko",
-      coins.includes("Powered by CoinGecko") &&
-        coins.includes('href="https://www.coingecko.com/"'),
-      coins.split("\n").slice(-2).join(" | "),
+      "/coins final reply links to CoinGecko once",
+      !coins.includes("Powered by CoinGecko") &&
+        finalCoins.includes("Powered by CoinGecko") &&
+        finalCoins.includes('href="https://www.coingecko.com/"') &&
+        (finalCoins.match(/Powered by CoinGecko/g) ?? []).length === 1,
+      String(finalCoins).split("\n").slice(-2).join(" | "),
     );
   } catch (error) {
-    record("/coins reply links to CoinGecko", false, `threw: ${error.message}`);
+    record("/coins final reply links to CoinGecko once", false, `threw: ${error.message}`);
   }
 
   // --- Free-text "Who are you?", both languages ---
@@ -298,14 +413,17 @@ async function main() {
   }
   try {
     const vidaChat = await handleChatText("VIDA", "en");
+    const finalVidaChat = withSingleFooter(vidaChat);
     // The live search top hit for "VIDA" changes over time (VIDA vs
     // VIDACOIN): what matters is the routing, that the answer is a
-    // memo for a real token, not a "could not find" reply.
+    // memo for a real token, not a "could not find" reply. The raw
+    // memo carries no footer; the final reply carries exactly one.
     record(
       'free-text "VIDA" routes to memo',
       vidaChat.includes("Contract: <code>") &&
-        vidaChat.includes("Powered by CoinGecko") &&
-        !vidaChat.includes("could not find a Solana pool"),
+        !vidaChat.includes("Powered by CoinGecko") &&
+        !vidaChat.includes("could not find a Solana pool") &&
+        (finalVidaChat.match(/Powered by CoinGecko/g) ?? []).length === 1,
       vidaChat.split("\n").slice(0, 2).join(" | "),
     );
   } catch (error) {
