@@ -62,7 +62,7 @@ import {
 } from "./coingecko.js";
 import { fmtUsd, fmtPrice, fmtPct, fmtScore } from "./format.js";
 import { escapeHtml, COINGECKO_FOOTER } from "./telegram.js";
-import { coinCard, joinCards } from "./cards.js";
+import { coinCard } from "./cards.js";
 import { buildCheckMemo } from "./memo.js";
 import { topGainersAnswer } from "./chat.js";
 import {
@@ -237,11 +237,32 @@ function poolToItem(pool) {
   };
 }
 
-function poolsToCards(pools, header, emptyText, lang) {
+// /trendingpools, /megafilter and /searchpools render every pool as a
+// full due-diligence memo, the same template as /newpools and /check
+// (contract, price, market cap, 24h volume, top-10 holders, mint and
+// freeze authority, honeypot flag, GT score, and a 3-sentence verdict),
+// not a short card. Same filter, order and top-5 count as before;
+// only the per-pool rendering changes. One buildCheckMemo per pool,
+// run concurrently so the reply takes one memo's time, not five. A pool
+// whose memo cannot be built falls back to its short card, so it still
+// shows up. No chatId is passed: a list must not overwrite the
+// last-token follow-up context. Returns the packed messages (header +
+// memos, each under the limit), which bot.js sends one by one.
+async function poolsToMemos(pools, header, emptyText, lang) {
   const list = (pools ?? []).slice(0, 5);
   if (list.length === 0) return [emptyText, "", FOOTER].join("\n");
-  const cards = list.map((pool) => coinCard(poolToItem(pool), lang));
-  return [header, "", ...joinCards(cards), "", FOOTER].join("\n");
+  const memos = await Promise.all(
+    list.map(async (pool) => {
+      const item = poolToItem(pool);
+      if (!item.tokenAddress) return coinCard(item, lang);
+      try {
+        return await buildCheckMemo(item.tokenAddress, lang);
+      } catch {
+        return coinCard(item, lang);
+      }
+    }),
+  );
+  return packMessages([header, ...memos]);
 }
 
 function periodText(days, lang) {
@@ -1053,7 +1074,7 @@ async function cmdTrendingPools(args, cmd, ctx) {
   const payload = await getOnchainTrendingPools("solana", {
     include: "base_token",
   });
-  return poolsToCards(
+  return poolsToMemos(
     payload?.data ?? [],
     t("trendingpools.header", lang),
     t("trendingpools.none", lang),
@@ -1068,7 +1089,7 @@ async function cmdGainers(args, cmd, ctx) {
 async function cmdMegafilter(args, cmd, ctx) {
   const lang = langOf(ctx);
   const payload = await megafilterPools();
-  return poolsToCards(
+  return poolsToMemos(
     payload?.data ?? [],
     t("megafilter.header", lang),
     t("megafilter.none", lang),
@@ -1081,7 +1102,7 @@ async function cmdSearchPools(args, cmd, ctx) {
   const query = args.join(" ").trim();
   if (!query) return usageWithPending(cmd, ctx, lang);
   const payload = await searchPools(query);
-  return poolsToCards(
+  return poolsToMemos(
     payload?.data ?? [],
     t("searchpools.header", lang, { query }),
     t("searchpools.none", lang, { query }),
@@ -1656,7 +1677,7 @@ export const COMMANDS = [
     name: "trendingpools",
     group: "Onchain (Solana)",
     short: "Top 5 trending Solana pools.",
-    long: "The top 5 trending Solana pools as coin cards: contract, price, 24h change, market cap, liquidity, and pool link.",
+    long: "The top 5 trending Solana pools, each as a full due-diligence memo: contract, price, market cap, 24h volume, top-10 holders, mint and freeze authority, honeypot flag, GT score, and a 3-sentence verdict.",
     usage: "/trendingpools",
     example: "/trendingpools",
     endpoint: "/onchain/networks/solana/trending_pools",
@@ -1676,7 +1697,7 @@ export const COMMANDS = [
     name: "megafilter",
     group: "Onchain (Solana)",
     short: "New Solana pools, scout filter, top 5.",
-    long: "New Solana pools of the last 24 hours with a reserve of $10k or more, newest first: the same filter the daily scout brief uses.",
+    long: "New Solana pools of the last 24 hours with a reserve of $10k or more, newest first: the same filter the daily scout brief uses. Each pool as a full due-diligence memo: contract, price, market cap, 24h volume, top-10 holders, mint and freeze authority, honeypot flag, GT score, and a 3-sentence verdict.",
     usage: "/megafilter",
     example: "/megafilter",
     endpoint: "/onchain/pools/megafilter",
@@ -1686,7 +1707,7 @@ export const COMMANDS = [
     name: "searchpools",
     group: "Onchain (Solana)",
     short: "Search Solana pools by name or symbol.",
-    long: "Searches Solana pools by token name or symbol and shows the top 5 as coin cards.",
+    long: "Searches Solana pools by token name or symbol and shows the top 5, each as a full due-diligence memo: contract, price, market cap, 24h volume, top-10 holders, mint and freeze authority, honeypot flag, GT score, and a 3-sentence verdict.",
     usage: "/searchpools <query>",
     example: "/searchpools SOL",
     endpoint: "/onchain/search/pools",

@@ -713,6 +713,214 @@ check(
   t("search.none", "en", { query: "XYZ" }).includes("/search XYZ"),
 );
 
+// 11. List commands render full memos: /trendingpools, /megafilter and
+// /searchpools each show every pool as a full due-diligence memo (the
+// same template as /newpools), top 5 only, with a short-card fallback
+// when a memo cannot be built, and no last-token side effect. The
+// stub answers the three list endpoints with 6 pools (the 6th must be
+// cut), one pool whose token calls fail (its memo falls back to a
+// short card), and the token + LLM calls with one canned token and
+// one canned 3-sentence verdict.
+const BAD_ADDR = "BadBadBadBadBadBadBadBadBadBadBadBadBadBadBad1";
+const LIST_ADDRS = [
+  "B2HU7PEkoKmhkMhfZa5tFN3YJdwLeLq6Fg85saoo111",
+  "8gC8qmbYd2MzrHwYkCoYzG65rZH8PmCryREubyp4XBnD",
+  BAD_ADDR,
+  "So11111111111111111111111111111111111111112",
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump",
+];
+function stubListPools() {
+  return LIST_ADDRS.map((addr, i) => ({
+    attributes: {
+      address: `Pool${i + 1}Addressxxxxxxxxxxxxxxxxxxxxxxxxx`,
+      name: `Test Pool ${i + 1} / SOL`,
+      base_token_address: addr,
+      base_token_price_usd: "0.001",
+      market_cap_usd: "1000000",
+      reserve_in_usd: "50000",
+      price_change_percentage: { h24: "3.2" },
+    },
+    relationships: { base_token: { data: { id: `solana_${addr}` } } },
+  }));
+}
+const realFetch11 = globalThis.fetch;
+let emptyMegafilter = false;
+globalThis.fetch = async (url, options) => {
+  const u = String(url);
+  if (u.includes("/chat/completions")) {
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content:
+                "Test Token trades with strong volume and a fair price. Mint authority off, freeze authority off, no honeypot detected, GT score 75.5. Bottom line is fine for a small test look.",
+            },
+          },
+        ],
+      }),
+      text: async () => "",
+    };
+  }
+  if (u.includes("/onchain/networks/solana/trending_pools")) {
+    return {
+      ok: true,
+      json: async () => ({ data: stubListPools() }),
+      text: async () => "",
+    };
+  }
+  if (u.includes("/onchain/pools/megafilter")) {
+    return {
+      ok: true,
+      json: async () => ({ data: emptyMegafilter ? [] : stubListPools() }),
+      text: async () => "",
+    };
+  }
+  if (u.includes("/onchain/search/pools")) {
+    return {
+      ok: true,
+      json: async () => ({ data: stubListPools() }),
+      text: async () => "",
+    };
+  }
+  if (u.includes("/top_holders")) {
+    return {
+      ok: true,
+      json: async () => ({ data: { attributes: { holders: [] } } }),
+      text: async () => "",
+    };
+  }
+  if (u.includes(`/tokens/${BAD_ADDR}`)) {
+    return {
+      ok: false,
+      status: 404,
+      json: async () => ({}),
+      text: async () => "Not found",
+    };
+  }
+  if (u.includes("/onchain/networks/solana/tokens/") && u.includes("/info")) {
+    return {
+      ok: true,
+      json: async () => ({
+        data: {
+          attributes: {
+            name: "Test Token",
+            symbol: "TEST",
+            mint_authority: "no",
+            freeze_authority: "no",
+            is_honeypot: "no",
+            gt_score: 75.5,
+            holders: { distribution_percentage: { top_10: 12.3 } },
+          },
+        },
+      }),
+      text: async () => "",
+    };
+  }
+  if (u.includes("/onchain/networks/solana/tokens/")) {
+    return {
+      ok: true,
+      json: async () => ({
+        data: {
+          attributes: {
+            name: "Test Token",
+            symbol: "TEST",
+            price_usd: "0.001234",
+            market_cap_usd: "1234567",
+            volume_usd: { h24: "89012" },
+            price_change_percentage: { h24: "5.5" },
+          },
+        },
+      }),
+      text: async () => "",
+    };
+  }
+  return {
+    ok: true,
+    json: async () => ({ data: [] }),
+    text: async () => "",
+  };
+};
+function countMemos(joined) {
+  const marker = "\n🔍 Due diligence:";
+  const memos = joined
+    .split(marker)
+    .slice(1)
+    .map((b) => `🔍 Due diligence:${b}`);
+  const full = memos.filter(
+    (m) =>
+      m.includes("Contract: <code>") &&
+      m.includes("Price:") &&
+      m.includes("MC:") &&
+      m.includes("24h volume:") &&
+      m.includes("Top-10 holders:") &&
+      m.includes("Mint authority") &&
+      m.includes("Freeze authority") &&
+      m.includes("Honeypot") &&
+      m.includes("GT score:") &&
+      (m.includes("📊") || m.includes("🛡️") || m.includes("🎯")) &&
+      m.includes("Powered by CoinGecko"),
+  ).length;
+  const cards = (joined.match(/\/ SOL: <code>/g) ?? []).length;
+  return { memos: memos.length, full, cards };
+}
+check("list memo: no last token before", getLastToken(TEST_CHAT_ID) === null);
+for (const [name, args, header] of [
+  ["trendingpools", [], "Trending Solana pools:"],
+  ["megafilter", [], "New Solana pools, megafilter (last 24h, reserve $10k+):"],
+  ["searchpools", ["TEST"], 'Pools matching "TEST":'],
+]) {
+  const reply = await dispatchCommand(name, args, {
+    lang: "en",
+    chatId: TEST_CHAT_ID,
+  });
+  const parts = Array.isArray(reply) ? reply : [reply];
+  const joined = parts.join("\n");
+  const { memos, full, cards } = countMemos(joined);
+  check(
+    `/${name} returns packed messages`,
+    Array.isArray(reply) && parts.every((p) => p.length > 0 && p.length <= 4000),
+    `${parts.length} messages`,
+  );
+  check(`/${name} keeps header`, joined.startsWith(header), joined.slice(0, 60));
+  check(
+    `/${name} full memo per pool`,
+    memos === 4 && full === 4 && cards === 1,
+    `${memos} memos, ${full} full, ${cards} short-card fallback`,
+  );
+  check(
+    `/${name} top 5 only`,
+    !joined.includes(LIST_ADDRS[5]),
+    "6th pool cut",
+  );
+}
+check("list memo: no last token after", getLastToken(TEST_CHAT_ID) === null);
+emptyMegafilter = true;
+const emptyReply = await dispatchCommand("megafilter", [], {
+  lang: "en",
+  chatId: TEST_CHAT_ID,
+});
+check(
+  "/megafilter empty list",
+  typeof emptyReply === "string" &&
+    emptyReply.includes("No pools passed the megafilter"),
+  String(emptyReply).slice(0, 80),
+);
+emptyMegafilter = false;
+for (const name of ["trendingpools", "megafilter", "searchpools"]) {
+  check(
+    `/help ${name} en mentions full memo`,
+    helpForCommand(name, "en").includes("full due-diligence memo"),
+  );
+  check(
+    `/help ${name} id mentions full memo`,
+    helpForCommand(name, "id").includes("memo uji tuntas lengkap"),
+  );
+}
+globalThis.fetch = realFetch11;
+
 if (failures > 0) {
   console.log(`\n${failures} FAILURES`);
   removeTestChat();
