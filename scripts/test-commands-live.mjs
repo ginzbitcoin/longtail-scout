@@ -140,56 +140,62 @@ async function main() {
   await cmd("/ohlcv VIDA pool", "ohlcv", [VIDA_POOL]);
   await cmd("/pooltrades VIDA pool", "pooltrades", [VIDA_POOL]);
   await cmd("/tokentrades VIDA", "tokentrades", [VIDA]);
-  // --- /newpools renders a full memo per pool (2 Dec 2026) ---
+  // --- List commands render a full memo per pool (2 Dec 2026) ---
   // Same template as /check: contract, price, MC, 24h volume, top-10
   // holders, mint/freeze authority, honeypot, GT score, verdict, footer.
-  try {
-    const reply = await dispatchCommand("newpools", [], {
-      lang: "en",
-      chatId: TEST_CHAT_ID,
-    });
-    const parts = Array.isArray(reply) ? reply : [reply];
-    const joined = parts.join("\n");
-    record("/newpools", isAnswer(reply), joined.slice(0, 160));
-    // Split into memo blocks on the memo title line. A short-card
-    // fallback has no "Due diligence:" title; it carries
-    // " / SOL: <code>" instead. (packMessages may fit everything in
-    // one message, so counting parts tells nothing.)
-    const marker = "\n🔍 Due diligence:";
-    const memos = joined
-      .split(marker)
-      .slice(1)
-      .map((b) => `🔍 Due diligence:${b}`);
-    const cards = (joined.match(/\/ SOL: <code>/g) ?? []).length;
-    const full = memos.filter(
-      (m) =>
-        m.includes("Contract: <code>") &&
-        m.includes("Price:") &&
-        m.includes("MC:") &&
-        m.includes("24h volume:") &&
-        m.includes("Top-10 holders:") &&
-        m.includes("Mint authority") &&
-        m.includes("Freeze authority") &&
-        m.includes("Honeypot") &&
-        m.includes("GT score:") &&
-        (m.includes("📊") || m.includes("🛡️") || m.includes("🎯")) &&
-        m.includes("Powered by CoinGecko"),
-    ).length;
-    record(
-      "/newpools full memo per pool",
-      parts.every((p) => p.length <= 4000) &&
-        memos.length > 0 &&
-        full === memos.length,
-      `${parts.length} messages, ${memos.length + cards} pools, ${full}/${memos.length} full memos${cards > 0 ? `, ${cards} short-card fallback` : ""}`,
-    );
-  } catch (error) {
-    record("/newpools", false, `threw: ${error.message}`);
-    record("/newpools full memo per pool", false, `threw: ${error.message}`);
+  // /newpools, /trendingpools, /megafilter and /searchpools share this
+  // check: same filter, order and top-5 count as before, only the
+  // per-pool rendering changed to full memos.
+  async function fullMemos(label, name, args) {
+    try {
+      const reply = await dispatchCommand(name, args, {
+        lang: "en",
+        chatId: TEST_CHAT_ID,
+      });
+      const parts = Array.isArray(reply) ? reply : [reply];
+      const joined = parts.join("\n");
+      record(label, isAnswer(reply), joined.slice(0, 160));
+      // Split into memo blocks on the memo title line. A short-card
+      // fallback has no "Due diligence:" title; it carries
+      // " / SOL: <code>" instead. (packMessages may fit everything in
+      // one message, so counting parts tells nothing.)
+      const marker = "\n🔍 Due diligence:";
+      const memos = joined
+        .split(marker)
+        .slice(1)
+        .map((b) => `🔍 Due diligence:${b}`);
+      const cards = (joined.match(/\/ SOL: <code>/g) ?? []).length;
+      const full = memos.filter(
+        (m) =>
+          m.includes("Contract: <code>") &&
+          m.includes("Price:") &&
+          m.includes("MC:") &&
+          m.includes("24h volume:") &&
+          m.includes("Top-10 holders:") &&
+          m.includes("Mint authority") &&
+          m.includes("Freeze authority") &&
+          m.includes("Honeypot") &&
+          m.includes("GT score:") &&
+          (m.includes("📊") || m.includes("🛡️") || m.includes("🎯")) &&
+          m.includes("Powered by CoinGecko"),
+      ).length;
+      record(
+        `${label} full memo per pool`,
+        parts.every((p) => p.length <= 4000) &&
+          memos.length > 0 &&
+          full === memos.length,
+        `${parts.length} messages, ${memos.length + cards} pools, ${full}/${memos.length} full memos${cards > 0 ? `, ${cards} short-card fallback` : ""}`,
+      );
+    } catch (error) {
+      record(label, false, `threw: ${error.message}`);
+      record(`${label} full memo per pool`, false, `threw: ${error.message}`);
+    }
   }
-  await cmd("/trendingpools", "trendingpools", []);
+  await fullMemos("/newpools", "newpools", []);
+  await fullMemos("/trendingpools", "trendingpools", []);
   await cmd("/gainers", "gainers", []);
-  await cmd("/megafilter", "megafilter", []);
-  await cmd("/searchpools VIDA", "searchpools", ["VIDA"]);
+  await fullMemos("/megafilter", "megafilter", []);
+  await fullMemos("/searchpools VIDA", "searchpools", ["VIDA"]);
   await cmd("/onchaincategories", "onchaincategories", []);
   await cmd("/wallet user wallet", "wallet", [WALLET]);
   await cmd("/pnl user wallet", "pnl", [WALLET]);
