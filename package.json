@@ -15,6 +15,7 @@
     "test:connector": "node scripts/test-connector.mjs",
     "test:handler": "node scripts/test-handler.mjs",
     "test:chat": "node scripts/test-chat.mjs",
+    "test:chat-context": "node scripts/test-chat-context.mjs",
     "test:commands": "node scripts/test-commands.mjs",
     "test:command-questions": "node scripts/test-command-questions.mjs",
     "test:audit": "node scripts/test-audit-commands.mjs",
