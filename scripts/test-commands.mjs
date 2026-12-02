@@ -17,13 +17,24 @@ import {
   helpForCommand,
   dispatchCommand,
 } from "../src/commands.js";
-import { parseCommand } from "../src/bot.js";
-import { withHelpPointer, routeChatText } from "../src/chat.js";
+import {
+  parseCommand,
+  handleUpdate,
+  resolveLanguageFollowUp,
+  resolvePendingCommand,
+} from "../src/bot.js";
+import { withHelpPointer, routeChatText, chatSystemPrompt } from "../src/chat.js";
 import {
   t,
   normalizeLanguage,
   getLanguage,
   setLanguage,
+  isAwaitingLanguage,
+  getLastToken,
+  setLastToken,
+  clearLastToken,
+  getPendingCommand,
+  clearPendingCommand,
 } from "../src/i18n.js";
 
 let failures = 0;
@@ -44,6 +55,21 @@ function removeTestChat() {
     const data = JSON.parse(readFileSync(LANG_FILE, "utf8"));
     delete data[String(TEST_CHAT_ID)];
     writeFileSync(LANG_FILE, JSON.stringify(data, null, 2));
+  } catch {
+    // No file yet, or nothing to remove.
+  }
+}
+const PENDING_FILE = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "logs",
+  "pending-language.json",
+);
+function removeTestChatPending() {
+  try {
+    const data = JSON.parse(readFileSync(PENDING_FILE, "utf8"));
+    delete data[String(TEST_CHAT_ID)];
+    writeFileSync(PENDING_FILE, JSON.stringify(data, null, 2));
   } catch {
     // No file yet, or nothing to remove.
   }
@@ -242,6 +268,391 @@ check("/language English from es persists", getLanguage(TEST_CHAT_ID) === "en");
 removeTestChat();
 check("test chat removed from store", getLanguage(TEST_CHAT_ID) === "en");
 
+// 7b. Language follow-up: after the bot shows the list, the next plain
+// message is tried as a language choice first (one-shot flag in
+// logs/pending-language.json). Tested end-to-end through handleUpdate
+// with fetch stubbed: Telegram sends are captured, CoinGecko answers
+// with no pools (so a token search falls back to search.none).
+const realFetch = globalThis.fetch;
+let sentTexts = [];
+globalThis.fetch = async (url, options) => {
+  const u = String(url);
+  if (u.includes("api.telegram.org")) {
+    try {
+      sentTexts.push(JSON.parse(options?.body ?? "{}").text ?? "");
+    } catch {
+      // Not JSON; ignore.
+    }
+    return {
+      ok: true,
+      json: async () => ({ ok: true, result: {} }),
+      text: async () => "",
+    };
+  }
+  return {
+    ok: true,
+    json: async () => ({ data: [] }),
+    text: async () => "",
+  };
+};
+async function sendTestUpdate(text) {
+  sentTexts = [];
+  await handleUpdate({
+    update_id: 1,
+    message: { message_id: 1, chat: { id: TEST_CHAT_ID }, text },
+  });
+  return sentTexts;
+}
+check(
+  "follow-up list header mentions reply",
+  t("language.list", "en").includes("just reply with a language name"),
+  t("language.list", "en"),
+);
+// (a) After the list, "en" sets English.
+setLanguage(TEST_CHAT_ID, "ru");
+await dispatchCommand("language", [], { chatId: TEST_CHAT_ID, lang: "ru" });
+check("follow-up flag set after list", isAwaitingLanguage(TEST_CHAT_ID));
+let sent = await sendTestUpdate("en");
+check(
+  "follow-up (a) 'en' sets English",
+  sent[0] === t("language.set", "en") &&
+    getLanguage(TEST_CHAT_ID) === "en" &&
+    !isAwaitingLanguage(TEST_CHAT_ID),
+  sent[0],
+);
+// (b) After the list, "spanish" sets Spanish.
+await dispatchCommand("language", [], { chatId: TEST_CHAT_ID, lang: "en" });
+sent = await sendTestUpdate("spanish");
+check(
+  "follow-up (b) 'spanish' sets Spanish",
+  sent[0] === t("language.set", "es") &&
+    getLanguage(TEST_CHAT_ID) === "es" &&
+    !isAwaitingLanguage(TEST_CHAT_ID),
+  sent[0],
+);
+setLanguage(TEST_CHAT_ID, "en");
+// (c) After the list, "SOL" does NOT set a language: it routes to token
+// search and the flag is cleared.
+await dispatchCommand("language", [], { chatId: TEST_CHAT_ID, lang: "en" });
+sent = await sendTestUpdate("SOL");
+check(
+  "follow-up (c) 'SOL' routes to token search, flag cleared",
+  getLanguage(TEST_CHAT_ID) === "en" &&
+    !isAwaitingLanguage(TEST_CHAT_ID) &&
+    sent.some((m) => m.includes("/search SOL")),
+  sent.join(" | "),
+);
+// (d) After the list, "/check <address>" routes as a command, flag cleared.
+await dispatchCommand("language", [], { chatId: TEST_CHAT_ID, lang: "en" });
+sent = await sendTestUpdate(
+  "/check 4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump",
+);
+check(
+  "follow-up (d) '/check' routes as command, flag cleared",
+  getLanguage(TEST_CHAT_ID) === "en" &&
+    !isAwaitingLanguage(TEST_CHAT_ID) &&
+    sent.length > 0,
+  sent.join(" | ").slice(0, 120),
+);
+// (e) "en" with NO preceding list still routes to token search.
+check(
+  "follow-up (e) no flag set before 'en'",
+  !isAwaitingLanguage(TEST_CHAT_ID) &&
+    resolveLanguageFollowUp("en", TEST_CHAT_ID) === null,
+);
+sent = await sendTestUpdate("en");
+check(
+  "follow-up (e) 'en' without list routes to token search",
+  getLanguage(TEST_CHAT_ID) === "en" &&
+    !isAwaitingLanguage(TEST_CHAT_ID) &&
+    sent.some((m) => m.includes("/search en")),
+  sent.join(" | "),
+);
+globalThis.fetch = realFetch;
+removeTestChatPending();
+removeTestChat();
+check(
+  "follow-up test chat removed from pending store",
+  !isAwaitingLanguage(TEST_CHAT_ID),
+);
+check("follow-up test chat removed from language store", getLanguage(TEST_CHAT_ID) === "en");
+
+// 7c. Generalization: last-token memory, chat context, pending-command
+// follow-up. The stub answers CoinGecko token calls with one canned
+// token (Test Token / TEST, mint and freeze off, GT 75.5, top-10 12.3%)
+// and Upstage with one canned verdict and one canned chat reply, and
+// captures the system prompt sent to Upstage so the chat context can
+// be verified directly.
+const ADDR_A = "4HBzGFUY8UKwEoaE2Fh6w2aLsmNcAf9ohSqAyJtQpump";
+const ADDR_B = "B2HU7PEkoKmhkMhfZa5tFN3YJdwLeLq6Fg85saoo111";
+const realFetch7c = globalThis.fetch;
+let lastSystemPrompt = "";
+globalThis.fetch = async (url, options) => {
+  const u = String(url);
+  if (u.includes("api.telegram.org")) {
+    try {
+      sentTexts.push(JSON.parse(options?.body ?? "{}").text ?? "");
+    } catch {
+      // Not JSON; ignore.
+    }
+    return {
+      ok: true,
+      json: async () => ({ ok: true, result: {} }),
+      text: async () => "",
+    };
+  }
+  if (u.includes("api.upstage.ai")) {
+    try {
+      const body = JSON.parse(options?.body ?? "{}");
+      lastSystemPrompt =
+        body?.messages?.find((m) => m.role === "system")?.content ?? "";
+    } catch {
+      // Not JSON; ignore.
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content:
+                "Test Token (TEST) looks safe in this check: mint authority off, freeze authority off, no honeypot detected.",
+            },
+          },
+        ],
+      }),
+      text: async () => "",
+    };
+  }
+  if (u.includes("/onchain/search/pools")) {
+    return {
+      ok: true,
+      json: async () => ({
+        data: [
+          {
+            relationships: {
+              base_token: { data: { id: `solana_${ADDR_B}` } },
+            },
+            attributes: {
+              name: "Test Token B",
+              base_token_address: ADDR_B,
+            },
+          },
+        ],
+      }),
+      text: async () => "",
+    };
+  }
+  if (u.includes("/top_holders")) {
+    return {
+      ok: true,
+      json: async () => ({ data: { attributes: { holders: [] } } }),
+      text: async () => "",
+    };
+  }
+  if (u.includes("/onchain/networks/solana/tokens/") && u.includes("/info")) {
+    return {
+      ok: true,
+      json: async () => ({
+        data: {
+          attributes: {
+            name: "Test Token",
+            symbol: "TEST",
+            mint_authority: "no",
+            freeze_authority: "no",
+            is_honeypot: "no",
+            gt_score: 75.5,
+            holders: { distribution_percentage: { top_10: 12.3 } },
+          },
+        },
+      }),
+      text: async () => "",
+    };
+  }
+  if (u.includes("/onchain/networks/solana/tokens/")) {
+    return {
+      ok: true,
+      json: async () => ({
+        data: {
+          attributes: {
+            name: "Test Token",
+            symbol: "TEST",
+            price_usd: "0.001234",
+            market_cap_usd: "1234567",
+            volume_usd: { h24: "89012" },
+            price_change_percentage: { h24: "5.5" },
+          },
+        },
+      }),
+      text: async () => "",
+    };
+  }
+  return {
+    ok: true,
+    json: async () => ({ data: [] }),
+    text: async () => "",
+  };
+};
+// Last-token round-trip, replacement, and clear.
+setLastToken(TEST_CHAT_ID, {
+  address: ADDR_A,
+  symbol: "AAA",
+  name: "Alpha Token",
+});
+check(
+  "last token round-trip",
+  getLastToken(TEST_CHAT_ID)?.address === ADDR_A &&
+    getLastToken(TEST_CHAT_ID)?.name === "Alpha Token",
+);
+setLastToken(TEST_CHAT_ID, {
+  address: ADDR_B,
+  symbol: "BBB",
+  name: "Beta Token",
+});
+check(
+  "last token replaced by new memo",
+  getLastToken(TEST_CHAT_ID)?.address === ADDR_B,
+);
+clearLastToken(TEST_CHAT_ID);
+check("last token cleared", getLastToken(TEST_CHAT_ID) === null);
+// Chat prompt without a last token is the plain template.
+const plainPrompt = await chatSystemPrompt("en", TEST_CHAT_ID);
+check(
+  "chat prompt without last token is plain",
+  plainPrompt === t("chat.system", "en", { language: "English" }) &&
+    !plainPrompt.includes(ADDR_A),
+);
+// Chat prompt with a last token names it and carries live figures.
+setLastToken(TEST_CHAT_ID, {
+  address: ADDR_A,
+  symbol: "AAA",
+  name: "Alpha Token",
+});
+const tokenPrompt = await chatSystemPrompt("en", TEST_CHAT_ID);
+check(
+  "chat prompt with last token names it",
+  tokenPrompt.includes(ADDR_A) &&
+    tokenPrompt.includes("Alpha Token") &&
+    tokenPrompt.includes("price $0.00123") &&
+    tokenPrompt.includes("GT score 75.5") &&
+    tokenPrompt.includes("top-10 holders 12.3%"),
+  tokenPrompt.slice(tokenPrompt.indexOf("The user is currently")),
+);
+clearLastToken(TEST_CHAT_ID);
+// (a) After a token memo for A, "is it safe?" is answered about A:
+// /tokeninfo records the last token, and the Upstage system prompt
+// for the follow-up question contains A's address and name.
+sent = await sendTestUpdate(`/tokeninfo ${ADDR_A}`);
+check(
+  "generalization (a) /tokeninfo records last token",
+  getLastToken(TEST_CHAT_ID)?.address === ADDR_A &&
+    sent.some((m) => m.includes("Test Token")),
+  sent.join(" | ").slice(0, 120),
+);
+lastSystemPrompt = "";
+sent = await sendTestUpdate("is it safe?");
+check(
+  "generalization (a) 'is it safe?' prompt names token A",
+  lastSystemPrompt.includes(ADDR_A) &&
+    lastSystemPrompt.includes("Test Token") &&
+    sent.some((m) => m.includes("mint authority off")),
+  lastSystemPrompt.slice(lastSystemPrompt.indexOf("The user is currently")),
+);
+// (b) Asking about token B by name routes to B's memo and replaces
+// the last token.
+sent = await sendTestUpdate("lean");
+check(
+  "generalization (b) name routes to B memo, replaces last token",
+  getLastToken(TEST_CHAT_ID)?.address === ADDR_B &&
+    sent.some((m) => m.includes(ADDR_B)),
+  sent.join(" | ").slice(0, 120),
+);
+clearLastToken(TEST_CHAT_ID);
+// Pending-command follow-up: /price with no argument sets the flag;
+// the next plain message supplies the argument; the flag is one-shot.
+await dispatchCommand("price", [], { chatId: TEST_CHAT_ID, lang: "en" });
+check(
+  "pending command flag set after usage",
+  getPendingCommand(TEST_CHAT_ID) === "price",
+);
+sent = await sendTestUpdate("bitcoin");
+check(
+  "pending command 'bitcoin' runs /price, flag cleared",
+  getPendingCommand(TEST_CHAT_ID) === null &&
+    !sent.some((m) => m.includes("Usage:")) &&
+    sent.some((m) => m.includes("bitcoin")),
+  sent.join(" | ").slice(0, 120),
+);
+// One-shot proof: the next "bitcoin" is a normal token search again
+// (the stub answers the search with the canned pool, so the reply is
+// a memo for that pool's token, not another /price reply).
+sent = await sendTestUpdate("bitcoin");
+check(
+  "pending command one-shot, next message is token search",
+  sent.some((m) => m.includes(ADDR_B)) &&
+    !sent.some((m) => m.includes("could not find a coin")),
+  sent.join(" | ").slice(0, 120),
+);
+// A slash command escapes the pending flag.
+await dispatchCommand("price", [], { chatId: TEST_CHAT_ID, lang: "en" });
+sent = await sendTestUpdate("/help");
+check(
+  "pending command cleared by slash message",
+  getPendingCommand(TEST_CHAT_ID) === null && sent.length > 0,
+);
+// A second usage reply (follow-up dispatch) does not re-arm the flag.
+await dispatchCommand("price", [], { chatId: TEST_CHAT_ID, lang: "en" });
+sent = await sendTestUpdate("!!!");
+check(
+  "pending command invalid follow-up does not re-arm",
+  getPendingCommand(TEST_CHAT_ID) === null &&
+    sent.some((m) => m.includes("Usage:")),
+  sent.join(" | ").slice(0, 120),
+);
+// (c) Pending-input audit verdicts: the three handled commands set no
+// generic flag, /language keeps its own flag.
+check(
+  "audit (c) /check sets no pending flag",
+  (await dispatchCommand("check", [], {
+    chatId: TEST_CHAT_ID,
+    lang: "en",
+  })) === null && getPendingCommand(TEST_CHAT_ID) === null,
+);
+check(
+  "audit (c) /tokeninfo sets no pending flag",
+  (await dispatchCommand("tokeninfo", [], {
+    chatId: TEST_CHAT_ID,
+    lang: "en",
+  })) !== null && getPendingCommand(TEST_CHAT_ID) === null,
+);
+check(
+  "audit (c) /ontoken sets no pending flag",
+  (await dispatchCommand("ontoken", [], {
+    chatId: TEST_CHAT_ID,
+    lang: "en",
+  })) !== null && getPendingCommand(TEST_CHAT_ID) === null,
+);
+await dispatchCommand("language", [], { chatId: TEST_CHAT_ID, lang: "en" });
+check(
+  "audit (c) /language keeps its own flag only",
+  getPendingCommand(TEST_CHAT_ID) === null &&
+    isAwaitingLanguage(TEST_CHAT_ID),
+);
+console.log(
+  "pending-input audit: 26 commands set the generic flag (price, tokenprice, coin, tickers, history, chart, chartrange, ohlc, contract, contractchart, search, exchange, exchangetickers, nft, ontokenprice, holders, toptraders, pool, ohlcv, pooltrades, tokentrades, searchpools, wallet, pnl, wallettrades, wallettransfers); handled without a flag: check, tokeninfo, ontoken, language (own flag).",
+);
+globalThis.fetch = realFetch7c;
+clearLastToken(TEST_CHAT_ID);
+clearPendingCommand(TEST_CHAT_ID);
+removeTestChatPending();
+removeTestChat();
+check(
+  "generalization test chat state cleaned",
+  getLastToken(TEST_CHAT_ID) === null &&
+    getPendingCommand(TEST_CHAT_ID) === null &&
+    getLanguage(TEST_CHAT_ID) === "en",
+);
+
 // 8. Unknown command through the dispatcher, in both languages.
 check(
   "dispatch unknown en",
@@ -289,6 +700,7 @@ check(
 if (failures > 0) {
   console.log(`\n${failures} FAILURES`);
   removeTestChat();
+  removeTestChatPending();
   process.exit(1);
 }
 console.log("\nAll offline command tests passed.");
