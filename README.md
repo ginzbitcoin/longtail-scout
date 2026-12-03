@@ -230,8 +230,17 @@ the `solana` network.
 
 ## Demo
 
-TODO: video (max 3 minutes: 90s scout, 60s /check and chat, 30s
-intro/outro) and 2-4 screenshots from the bot chat.
+Demo video (2:01, within the 3-minute limit): [Watch on YouTube](https://www.youtube.com/watch?v=Kx0kDTAI3uQ)
+
+Screenshots from the live bot:
+
+![Daily brief: new Solana pools with full due-diligence memos (the same list /newpools returns, and the same content the 09:00 AM brief sends)](docs/screenshots/01-daily-brief.png)
+
+![/check on Wrapped SOL: price, market cap, 24h volume, holders, mint and freeze authority, honeypot flag, GT score, and a 3-sentence verdict](docs/screenshots/02-check-sol.png)
+
+![Plain-words chat: "show me the newest Solana pools" returns the list](docs/screenshots/03-plain-words.png)
+
+![The public repo: README, setup, and attribution](docs/screenshots/04-github-readme.png)
 
 ## License
 
