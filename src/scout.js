@@ -21,10 +21,9 @@ import {
   securityFlags,
   top10Share,
 } from "./coingecko.js";
-import { writeVerdict } from "./llm.js";
-import { sendMessage, escapeHtml, COINGECKO_FOOTER } from "./telegram.js";
-import { round1, roundSig3, roundUsd } from "./format.js";
+import { sendMessage, COINGECKO_FOOTER } from "./telegram.js";
 import { coinCard } from "./cards.js";
+import { buildCheckMemo, packMessages } from "./memo.js";
 import { getLanguage, t } from "./i18n.js";
 
 // Diagnostic drop reasons, rendered in the brief's language. Reasons
@@ -179,63 +178,38 @@ async function main() {
       verifiedCount(b) - verifiedCount(a) ||
       (b.txns24h ?? 0) - (a.txns24h ?? 0),
   );
-  const blocks = [];
+  // Every passing pool renders as the full due-diligence memo, the same
+  // shared template /check and /newpools use (buildCheckMemo in
+  // memo.js): contract, price, market cap, 24h volume, top-10 holders,
+  // mint and freeze authority, honeypot flag, GT score, and a
+  // 3-sentence verdict split into 3 lines. The short card is only the
+  // fallback when a memo cannot be built, so the pool still shows up.
+  // Memos run concurrently, like the shared pool-list renderer does.
   const shown = ranked.slice(0, MAX_PASSED);
-  for (const item of shown) {
-    let verdict = "";
-    if (config.llmApiKey) {
+  const memos = await Promise.all(
+    shown.map(async (item) => {
+      if (!item.tokenAddress) return coinCard(item, lang).join("\n");
       try {
-        verdict = await writeVerdict({
-          title: `Pool ${item.name} (${item.tokenAddress})`,
-          data: {
-            reserve_usd: roundUsd(item.reserveUsd),
-            volume_24h_usd: roundUsd(item.volume24hUsd),
-            price_usd: roundSig3(item.priceUsd),
-            txns_24h: item.txns24h,
-            top10_share_pct: round1(item.top10Share),
-            mint_authority_live: item.mintAuthorityLive,
-            freeze_authority_live: item.freezeAuthorityLive,
-            is_honeypot: item.isHoneypot,
-            gt_score: round1(item.gtScore),
-            developer_holding_pct: round1(item.developerHoldingPercentage),
-          },
-          lang,
-        });
-      } catch (error) {
-        verdict = t("scout.verdictUnavailable", lang, {
-          error: error.message.slice(0, 80),
-        });
+        return await buildCheckMemo(item.tokenAddress, lang);
+      } catch {
+        return coinCard(item, lang).join("\n");
       }
-    }
-    // One card per coin: contract, price, 24h change, market cap (or
-    // FDV when the market cap is missing), liquidity, pool link, then
-    // the verdict. A blank line separates one coin from the next.
-    // The verdict is model text: escape it, or one stray "<" breaks
-    // the whole send under parse_mode HTML.
-    const block = coinCard(item, lang);
-    if (verdict) block.push(escapeHtml(verdict));
-    blocks.push(block);
-  }
-  const lines = [t("scout.header", lang), ""];
-  for (const block of blocks) {
-    if (lines.length > 2) lines.push("");
-    lines.push(...block);
-  }
-  lines.push("");
-  lines.push(
+    }),
+  );
+  const tailLines = [
     t("scout.screened", lang, {
       total: items.length,
       passed: passed.length,
       dropped: dropped.length,
       review: review.length,
     }),
-  );
+  ];
   if (dropped.length > 0) {
     const reasons = {};
     for (const item of dropped) {
       for (const reason of item.dropped) reasons[reason] = (reasons[reason] ?? 0) + 1;
     }
-    lines.push(
+    tailLines.push(
       t("scout.dropped", lang, {
         reasons: Object.entries(reasons)
           .map(([r, n]) => `${reasonText(r, lang)} (${n})`)
@@ -243,9 +217,15 @@ async function main() {
       }),
     );
   }
-  lines.push(COINGECKO_FOOTER);
-
-  const brief = lines.join("\n");
+  tailLines.push(COINGECKO_FOOTER);
+  // Five full memos no longer fit in one Telegram message, so the brief
+  // is packed into as few messages as fit (the same packer /newpools
+  // uses). The footer stays exactly once, at the end of the last part.
+  const messages = packMessages([
+    t("scout.header", lang),
+    ...memos,
+    tailLines.join("\n"),
+  ]);
   const stamp = new Date().toISOString().slice(0, 10);
   mkdirSync(join(root, "logs"), { recursive: true });
   writeFileSync(
@@ -255,14 +235,20 @@ async function main() {
 
   if (config.dryRun || !config.telegramBotToken || !config.telegramChatId) {
     // Console only: strip the <code> tags Telegram would render.
-    console.log(brief.replaceAll(/<\/?code>/g, ""));
+    console.log(
+      messages
+        .map((message) => message.replaceAll(/<\/?code>/g, ""))
+        .join("\n\n---\n\n"),
+    );
     return;
   }
-  await sendMessage({
-    botToken: config.telegramBotToken,
-    chatId: config.telegramChatId,
-    text: brief,
-  });
+  for (const message of messages) {
+    await sendMessage({
+      botToken: config.telegramBotToken,
+      chatId: config.telegramChatId,
+      text: message,
+    });
+  }
   console.log("Brief sent to Telegram.");
 }
 

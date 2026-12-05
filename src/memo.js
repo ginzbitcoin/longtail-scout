@@ -44,11 +44,22 @@ export function formatMemo(data, memo, lang = "en") {
   const title = data.poolAddress
     ? `<a href="https://www.geckoterminal.com/solana/pools/${escapeHtml(data.poolAddress)}">${name}</a>`
     : name;
+  // Market cap falls back to FDV when the market cap is missing
+  // (brand-new tokens), labeled FDV, so the line still carries a
+  // figure instead of "no data". Same fallback the short card uses.
+  const hasMc =
+    data.market_cap_usd !== null && data.market_cap_usd !== undefined;
+  const mcValue = hasMc ? data.market_cap_usd : (data.fdv_usd ?? null);
+  const mcLabel = hasMc
+    ? t("memo.mc", lang)
+    : data.fdv_usd !== null && data.fdv_usd !== undefined
+      ? t("memo.fdv", lang)
+      : t("memo.mc", lang);
   const lines = [
     `🔍 ${t("memo.title", lang)}: ${title} (${escapeHtml(data.symbol)})`,
     `📋 ${t("memo.contract", lang)}: <code>${escapeHtml(data.address)}</code>`,
     `💰 ${t("memo.price", lang)}: ${fmtPrice(data.price_usd, lang)}`,
-    `💎 ${t("memo.mc", lang)}: ${fmtUsd(data.market_cap_usd, lang)}`,
+    `💎 ${mcLabel}: ${fmtUsd(mcValue, lang)}`,
     `📊 ${t("memo.volume24h", lang)}: ${fmtUsd(data.volume_24h_usd, lang)}`,
     `👥 ${t("memo.top10", lang)}: ${fmtPct(data.top10_share_pct, lang)}`,
     authorityLine(t("memo.mint", lang), data.mint_authority_live, lang),
